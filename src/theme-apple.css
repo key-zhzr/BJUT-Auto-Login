@@ -534,8 +534,7 @@
 :root[data-theme="apple27"] .account-item,
 :root[data-theme="apple27"] .diagnostic-panel,
 :root[data-theme="apple27"] .diagnostic-summary,
-:root[data-theme="apple27"] .log-filters,
-:root[data-theme="apple27"] .logs-container {
+:root[data-theme="apple27"] .log-filters {
   border: 1px solid var(--apple-separator);
   border-radius: var(--apple-radius-content);
   background: var(--apple-grouped);
@@ -635,10 +634,51 @@
 }
 
 :root[data-theme="apple27"] .settings-back-button,
-:root[data-theme="apple27"] .billing-back-button {
+:root[data-theme="apple27"] .billing-back-button,
+:root[data-theme="apple27"] .page-circle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
   background: var(--apple-fill);
-  border-color: var(--apple-separator);
+  border: 1px solid var(--apple-separator);
   color: var(--apple-label);
+  box-shadow: var(--theme-control-shadow);
+  flex: 0 0 auto;
+}
+
+:root[data-theme="apple27"] .page-circle-btn svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+:root[data-theme="apple27"] .page-circle-btn-primary {
+  background: var(--apple-accent, var(--accent-color, var(--primary-color)));
+  border-color: transparent;
+  color: #fff;
+}
+
+:root[data-theme="apple27"] body.is-android .page-circle-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+}
+
+:root[data-theme="apple27"] .page-header .settings-header-copy,
+:root[data-theme="apple27"] .page-header .billing-center-heading {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.72rem;
+  min-width: 0;
 }
 
 /* Concentric nested geometry: inset surfaces are smaller by the same visual
@@ -1044,8 +1084,7 @@
   :root[data-theme="apple27"] body:not(.is-desktop) .account-item,
   :root[data-theme="apple27"] body:not(.is-desktop) .diagnostic-panel,
   :root[data-theme="apple27"] body:not(.is-desktop) .diagnostic-summary,
-  :root[data-theme="apple27"] body:not(.is-desktop) .log-filters,
-  :root[data-theme="apple27"] body:not(.is-desktop) .logs-container {
+  :root[data-theme="apple27"] body:not(.is-desktop) .log-filters {
     border-radius: 16px;
   }
 
@@ -1158,8 +1197,7 @@
 :root[data-theme="apple27"] body.is-android .account-item,
 :root[data-theme="apple27"] body.is-android .diagnostic-panel,
 :root[data-theme="apple27"] body.is-android .diagnostic-summary,
-:root[data-theme="apple27"] body.is-android .log-filters,
-:root[data-theme="apple27"] body.is-android .logs-container {
+:root[data-theme="apple27"] body.is-android .log-filters {
   background: var(--apple-grouped) !important;
   background-image: none !important;
   box-shadow: var(--apple-content-shadow);
@@ -1431,4 +1469,25 @@
     animation: none !important;
     transform: none !important;
   }
+}
+
+/* Cascade-safe circular icon-only back/add action buttons for Apple27 */
+:root[data-theme="apple27"] :is(.page-circle-btn, .btn.page-circle-btn, .btn-primary.page-circle-btn) {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
+}
+
+:root[data-theme="apple27"] body:not(.is-desktop) :is(.page-circle-btn, .btn.page-circle-btn, .btn-primary.page-circle-btn),
+:root[data-theme="apple27"] body.is-android :is(.page-circle-btn, .btn.page-circle-btn, .btn-primary.page-circle-btn) {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 999px;
 }

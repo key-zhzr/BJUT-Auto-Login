@@ -1,4 +1,5 @@
 use crate::network_probe::NETWORK_PROBE_TIMEOUT;
+use crate::network_rules::{self, ProbeExpectation as ResponseCheck};
 use futures_util::{stream::FuturesUnordered, FutureExt, StreamExt};
 #[cfg(test)]
 use std::net::IpAddr;
@@ -69,15 +70,6 @@ impl Family {
             (Self::V4, IpAddr::V4(_)) | (Self::V6, IpAddr::V6(_))
         )
     }
-}
-
-#[derive(Clone, Copy)]
-enum ResponseCheck {
-    NoContent,
-    #[cfg(test)]
-    Address,
-    Apple,
-    Microsoft,
 }
 
 #[derive(Debug)]
@@ -385,34 +377,12 @@ pub(crate) async fn probe_route_with_updates(
         ipv4: pending(ipv4.clone()),
         ipv6: pending(ipv6.clone()),
     };
-    let v4_targets = [
-        (
-            "http://www.msftconnecttest.com/connecttest.txt",
-            ResponseCheck::Microsoft,
-        ),
-        (
-            "http://captive.apple.com/hotspot-detect.html",
-            ResponseCheck::Apple,
-        ),
-        (
-            "https://cp.cloudflare.com/generate_204",
-            ResponseCheck::NoContent,
-        ),
-    ];
-    let v6_targets = [
-        (
-            "http://ipv6.msftconnecttest.com/connecttest.txt",
-            ResponseCheck::Microsoft,
-        ),
-        (
-            "http://captive.apple.com/hotspot-detect.html",
-            ResponseCheck::Apple,
-        ),
-        (
-            "https://cp.cloudflare.com/generate_204",
-            ResponseCheck::NoContent,
-        ),
-    ];
+    let rules = network_rules::current();
+    fn targets(probes: &[network_rules::PublicProbe]) -> Vec<(&str, ResponseCheck)> {
+        probes.iter().map(|probe| (probe.url.as_str(), probe.expect)).collect::<Vec<_>>()
+    }
+    let v4_targets = targets(&rules.probes.ipv4);
+    let v6_targets = targets(&rules.probes.ipv6);
     if direct && adapter.is_none() {
         report.ipv4.status = "unavailable".into();
         report.ipv6.status = "unavailable".into();

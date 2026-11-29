@@ -100,7 +100,7 @@ test('app update checks detect a newer build of the installed version', async ({
   const download = `${base}/download/v0.1.6`;
   const packageName = 'BJUT-Auto-Login_0.1.6_Windows_x64.exe';
   let releaseReads = 0;
-  await page.route('https://api.github.com/repos/key-zhzr/BJUT-Auto-Login/releases?per_page=10', route => {
+  await page.route('https://api.github.com/repos/key-zhzr/BJUT-Auto-Login/releases?per_page=20', route => {
     releaseReads++;
     return route.fulfill({json: [{
       tag_name: 'v0.1.6', name: 'v0.1.6', body: '更新说明', html_url: `${base}/tag/v0.1.6`,
@@ -119,7 +119,7 @@ test('app update checks detect a newer build of the installed version', async ({
   await expect(page.locator('#app-build-time')).toHaveAttribute('datetime', '2026-11-17T16:00:00.000Z');
   const check = page.locator('#btn-check-update');
   await check.click();
-  await expect(page.locator('#alert-modal')).toContainText('当前已是最新版本');
+  await expect(page.locator('#alert-modal')).toContainText('当前通道没有适用于此设备的更新');
   await page.locator('#btn-alert-ok').click();
   await check.click();
   await expect(page.locator('#update-modal-title')).toHaveText('发现同版本新构建 v0.1.6');
@@ -127,6 +127,22 @@ test('app update checks detect a newer build of the installed version', async ({
   await expect(page.locator('#update-modal-meta')).toContainText('更新包编译时间');
   await expect(page.locator('#btn-update-confirm')).toBeVisible();
   expect(releaseReads).toBe(1);
+});
+
+test('WebVPN browser verification can continue in the official page and be cancelled', async ({page}) => {
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=macos&no-router&webvpn-browser');
+  await page.getByRole('button', {name:'隐藏验收面板', exact:true}).click();
+  await page.locator('#btn-open-billing').click();
+  await page.locator('#btn-billing-webvpn').click();
+  const vpn = page.locator('#billing-webvpn-modal');
+  await vpn.getByRole('button', {name:'继续', exact:true}).click();
+  await expect(vpn.getByRole('status')).toContainText('学校 WebVPN 窗口');
+  await expect(vpn.locator('.webvpn-sms')).toBeHidden();
+  await vpn.getByRole('button', {name:'在浏览器打开', exact:true}).click();
+  await expect(vpn.getByRole('status')).toContainText('系统浏览器');
+  await vpn.getByRole('button', {name:'取消', exact:true}).click();
+  await expect(vpn).toHaveCount(0);
+  await expect(page.locator('#btn-billing-direct')).toBeHidden();
 });
 
 test('layout motion in all themes',async({page})=>{
@@ -315,11 +331,18 @@ test('settings subpages, diagnostics full-width grid, and Android tablet sidebar
   const titleAlign=await page.evaluate(async()=>{
     const settings=document.getElementById('settings')!;
     await Promise.all(settings.getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{})));
+    const backBtn=document.getElementById('btn-settings-back')!.getBoundingClientRect();
     const title=document.getElementById('settings-page-title')!.getBoundingClientRect();
     const card=document.querySelector<HTMLElement>('[data-settings-subpage=appearance] .glass-card')!.getBoundingClientRect();
-    return Math.abs(title.left-card.left);
+    return {
+      backOffset: Math.abs(backBtn.left - card.left),
+      inlineRightOfBack: title.left > backBtn.right,
+      centerDelta: Math.abs((backBtn.top + backBtn.height / 2) - (title.top + title.height / 2)),
+    };
   });
-  expect(titleAlign).toBeLessThan(2);
+  expect(titleAlign.backOffset).toBeLessThan(2);
+  expect(titleAlign.inlineRightOfBack).toBe(true);
+  expect(titleAlign.centerDelta).toBeLessThanOrEqual(6);
   await page.locator('#btn-settings-back').click();
   await expect(page.locator('#settings-home')).toBeVisible();
 
@@ -2707,19 +2730,22 @@ test('diagnostics and logs headers stay single-row and overflow menus clamp clea
       await Promise.all(el.getAnimations().map(animation => animation.finished.catch(() => undefined)));
     });
     const logsHeader = await page.evaluate(() => {
-      const header = document.querySelector<HTMLElement>('#logs .page-header')!.getBoundingClientRect();
+      const headerEl = document.querySelector<HTMLElement>('#logs .page-header')!;
+      const header = headerEl.getBoundingClientRect();
+      const cs = getComputedStyle(headerEl);
+      const innerHeight = header.height - (Number.parseFloat(cs.paddingTop) || 0) - (Number.parseFloat(cs.paddingBottom) || 0);
       const title = document.querySelector<HTMLElement>('#logs .page-header h1')!.getBoundingClientRect();
       const search = document.getElementById('btn-toggle-log-search')!.getBoundingClientRect();
       const more = document.getElementById('btn-logs-more')!.getBoundingClientRect();
       return {
-        headerHeight: header.height,
+        innerHeight,
         titleCenterY: title.top + title.height / 2,
         searchCenterY: search.top + search.height / 2,
         moreCenterY: more.top + more.height / 2,
         moreRight: more.right,
       };
     });
-    expect(logsHeader.headerHeight).toBeLessThanOrEqual(76);
+    expect(logsHeader.innerHeight).toBeLessThanOrEqual(56);
     expect(Math.abs(logsHeader.titleCenterY - logsHeader.searchCenterY)).toBeLessThanOrEqual(14);
     expect(Math.abs(logsHeader.titleCenterY - logsHeader.moreCenterY)).toBeLessThanOrEqual(14);
     expect(logsHeader.moreRight).toBeLessThanOrEqual(width + 1);
@@ -2727,7 +2753,8 @@ test('diagnostics and logs headers stay single-row and overflow menus clamp clea
     await page.locator('#btn-logs-more').click();
     const logsMenu = page.locator('#logs-overflow-menu');
     await expect(logsMenu).toBeVisible();
-    await expect(logsMenu.locator('#btn-toggle-log-filters')).toBeVisible();
+    await expect(logsMenu.locator('#btn-log-submenu-session')).toBeVisible();
+    await expect(logsMenu.locator('#btn-log-submenu-level')).toBeVisible();
     await expect(logsMenu.locator('#btn-diagnostic-bundle')).toBeVisible();
     await expect(logsMenu.locator('#btn-export-logs')).toBeVisible();
     await expect(logsMenu.locator('#btn-clear-logs')).toBeVisible();
@@ -2738,12 +2765,16 @@ test('diagnostics and logs headers stay single-row and overflow menus clamp clea
     expect(logsMenuBox!.x + logsMenuBox!.width).toBeLessThanOrEqual(width + 1);
     expect(logsMenuBox!.y + logsMenuBox!.height).toBeLessThanOrEqual(height + 1);
 
-    await page.locator('#btn-toggle-log-filters').click();
-    await expect(logsMenu).toBeHidden();
-    await expect(page.locator('#log-filter-controls')).toBeVisible();
-
-    await page.locator('#btn-logs-more').click();
+    await page.locator('#btn-log-submenu-level').click();
+    await expect(page.locator('#log-submenu-level')).toBeVisible();
+    await expect(page.locator('#log-submenu-level [data-log-level]')).toHaveText(
+      ['全部级别', '调试', '信息', '警告', '错误'],
+    );
     await expect(logsMenu).toBeVisible();
+    await page.locator('#log-submenu-level [data-log-level="error"]').click();
+    await expect(logsMenu).toBeVisible();
+    await expect(page.locator('#log-level-current-label')).toContainText('错误');
+    await page.locator('#log-submenu-level [data-log-level="all"]').click();
     await page.keyboard.press('Escape');
     await expect(logsMenu).toBeHidden();
   };
@@ -2818,14 +2849,21 @@ test('logs view virtualizes 5,000 entries, manages scroll FAB, filters rapidly, 
     const content = document.getElementById('logs-content')!;
     const scroller = document.querySelector<HTMLElement>('.logs-container')!;
     const wrap = document.querySelector<HTMLElement>('.logs-viewport-wrap')!.getBoundingClientRect();
+    const main = document.getElementById('main-content')!.getBoundingClientRect();
     const nav = document.getElementById('nav')!.getBoundingClientRect();
+    const entries = Array.from(content.querySelectorAll<HTMLElement>('.log-entry'));
+    const lastEntry = entries.at(-1)?.getBoundingClientRect();
     return {
-      domCount: content.querySelectorAll('.log-entry').length,
+      domCount: entries.length,
       userSelect: getComputedStyle(content).userSelect,
       clientHeight: scroller.clientHeight,
       scrollHeight: scroller.scrollHeight,
+      wrapTop: wrap.top,
       wrapBottom: wrap.bottom,
+      mainTop: main.top,
+      mainBottom: main.bottom,
       navTop: nav.top,
+      lastEntryBottom: lastEntry?.bottom ?? 0,
     };
   });
   expect(initialMetrics.domCount).toBeGreaterThanOrEqual(8);
@@ -2833,7 +2871,8 @@ test('logs view virtualizes 5,000 entries, manages scroll FAB, filters rapidly, 
   expect(initialMetrics.userSelect).toBe('text');
   expect(initialMetrics.clientHeight).toBeGreaterThan(120);
   expect(initialMetrics.scrollHeight).toBeGreaterThan(initialMetrics.clientHeight * 5);
-  expect(initialMetrics.wrapBottom).toBeLessThanOrEqual(initialMetrics.navTop + 4);
+  expect(initialMetrics.wrapBottom).toBeGreaterThanOrEqual(initialMetrics.mainBottom - 2);
+  expect(initialMetrics.lastEntryBottom).toBeLessThanOrEqual(initialMetrics.navTop + 4);
   await expect(page.locator('#btn-scroll-logs')).toBeHidden();
 
   await page.waitForTimeout(220);
@@ -2845,6 +2884,15 @@ test('logs view virtualizes 5,000 entries, manages scroll FAB, filters rapidly, 
 
   await expect(page.locator('#btn-scroll-logs')).toBeVisible();
   await expect(page.locator('#logs-content')).toContainText('合成日志 #0');
+  const topClearance = await page.evaluate(() => {
+    const header = document.querySelector<HTMLElement>('#logs .page-header')!.getBoundingClientRect();
+    const firstEntry = document.querySelector<HTMLElement>('#logs-content .log-entry')!.getBoundingClientRect();
+    return {
+      firstEntryTop: firstEntry.top,
+      headerBottom: header.bottom,
+    };
+  });
+  expect(topClearance.firstEntryTop).toBeGreaterThanOrEqual(topClearance.headerBottom - 2);
   const fabGeometry = await page.evaluate(() => {
     const fab = document.getElementById('btn-scroll-logs')!.getBoundingClientRect();
     const wrap = document.querySelector<HTMLElement>('.logs-viewport-wrap')!.getBoundingClientRect();
@@ -2898,7 +2946,8 @@ test('logs view virtualizes 5,000 entries, manages scroll FAB, filters rapidly, 
   await expect(page.locator('#btn-scroll-logs')).toBeHidden();
 
   await page.locator('#btn-toggle-log-search').click();
-  await expect(page.locator('#log-search-bar')).toBeVisible();
+  await expect(page.locator('#logs-action-pill')).toHaveClass(/is-expanded/);
+  await expect(page.locator('#log-search')).toBeVisible();
   await page.locator('#log-search').fill('payload-needle-alpha');
   await expect(page.locator('#log-filter-count')).toContainText('1 / 5000');
   await expect(page.locator('#logs-content .log-entry')).toHaveCount(1);
@@ -2909,13 +2958,13 @@ test('logs view virtualizes 5,000 entries, manages scroll FAB, filters rapidly, 
   await expect(page.locator('#log-filter-count')).toContainText('5000 条');
 
   await page.locator('#btn-logs-more').click();
-  await page.locator('#btn-toggle-log-filters').click();
-  await expect(page.locator('#log-filter-controls')).toBeVisible();
-  await page.locator('#log-level-filter .custom-select-trigger').click();
-  await page.locator('#log-level-filter .custom-option[data-value="error"]').click();
+  await page.locator('#btn-log-submenu-level').click();
+  await expect(page.locator('#log-submenu-level')).toBeVisible();
+  await page.locator('#log-submenu-level [data-log-level="error"]').click();
   await expect(page.locator('#log-filter-count')).toContainText('500 / 5000');
-  await expect(page.locator('#logs-filter-summary-badge')).toContainText('1 项已选');
-  await expect(page.locator('#btn-logs-more')).toHaveClass(/has-active-dot/);
+  await expect(page.locator('#log-level-current-label')).toContainText('错误');
+  await expect(page.locator('#logs-overflow-menu')).toBeVisible();
+  await expect(page.locator('#btn-logs-more .header-action-dot')).toBeVisible();
 });
 
 test('native shell guards viewport, Android touch long-press & scrollbars, desktop context menus, and keyboard shortcuts', async ({page}) => {
@@ -3003,7 +3052,8 @@ test('native shell guards viewport, Android touch long-press & scrollbars, deskt
   await page.locator('#nav [data-target="logs"]').first().click();
   await expect(page.locator('#logs.active')).toBeVisible();
   await page.keyboard.press('Control+f');
-  await expect(page.locator('#log-search-bar')).toBeVisible();
+  await expect(page.locator('#logs-action-pill')).toHaveClass(/is-expanded/);
+  await expect(page.locator('#log-search')).toBeVisible();
   await expect(page.locator('#log-search')).toBeFocused();
 
   await page.locator('#log-search').fill('hello');
@@ -3018,6 +3068,7 @@ test('native shell guards viewport, Android touch long-press & scrollbars, deskt
   await ctxMenu.getByRole('menuitem', {name: '复制'}).click();
   await expect.poll(() => page.evaluate(() => (window as any).__MOCK_CLIPBOARD__ || '')).toBe('hello');
   await page.locator('#btn-clear-log-search').click();
+  await page.locator('#btn-clear-log-search').click();
 
   // Log row context menu: copy line, filter by module, copy all filtered logs
   const networkLogRow = page.locator('#logs-content .log-entry', {hasText: '校园网链路检测完成'}).first();
@@ -3028,8 +3079,10 @@ test('native shell guards viewport, Android touch long-press & scrollbars, deskt
   await expect(ctxMenu.getByRole('menuitem', {name: '按「网络」筛选'})).toBeVisible();
   await expect(ctxMenu.getByRole('menuitem', {name: '复制全部筛选日志'})).toBeVisible();
   await ctxMenu.getByRole('menuitem', {name: '按「网络」筛选'}).click();
-  await expect(page.locator('#logs-filter-summary-badge')).toContainText('模块: 网络');
   await expect(page.locator('#log-filter-count')).toContainText('1 / 2');
+  await page.locator('#btn-logs-more').click();
+  await expect(page.locator('#btn-clear-log-module')).toContainText('清除模块筛选：网络');
+  await page.keyboard.press('Escape');
 
   // Native contextmenu stays suppressed inside open modals
   await page.locator('#nav [data-target="accounts"]').first().click();
@@ -3074,4 +3127,212 @@ test('native shell guards viewport, Android touch long-press & scrollbars, deskt
     ctrlCPreserved: true,
     ctrlVPreserved: true,
   });
+});
+
+test('all-theme FlClash menu morph, accordion submenus, merged logs search pill, scrubber tooltip, circular headers, and Android keyboard scroll lock', async ({page}) => {
+  await page.addInitScript(() => {
+    const logs = [];
+    for (let i = 0; i < 600; i += 1) {
+      const mm = String(Math.floor(i / 60) % 60).padStart(2, '0');
+      const ss = String(i % 60).padStart(2, '0');
+      logs.push({
+        time: `2026-11-28 14:${mm}:${ss}`,
+        module: i % 2 === 0 ? '网络' : '认证',
+        message: `全屏日志行 #${i} status=${i % 9 === 0 ? 'fail' : 'ok'}`,
+        type: i % 9 === 0 ? 'error' : 'info',
+      });
+    }
+    (window as any).__MOCK_LOGS__ = logs;
+  });
+
+  // 1. Desktop check across basic, apple27, and winui
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=macos');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+
+  for (const theme of ['basic', 'apple27', 'winui'] as const) {
+    await page.evaluate(name => {
+      document.documentElement.dataset.theme = name;
+    }, theme);
+    await page.locator('#nav [data-target="settings"]').first().click();
+    await page.locator('[data-settings-target="appearance"]').click();
+
+    // Circular inline back button check
+    const settingsHeaderGeometry = await page.evaluate(() => {
+      const btn = document.getElementById('btn-settings-back')!;
+      const title = document.getElementById('settings-page-title')!;
+      const br = btn.getBoundingClientRect();
+      const tr = title.getBoundingClientRect();
+      return {
+        text: btn.textContent?.trim() || '',
+        width: Math.round(br.width),
+        height: Math.round(br.height),
+        radius: getComputedStyle(btn).borderRadius,
+        sameRow: Math.abs((br.top + br.height / 2) - (tr.top + tr.height / 2)) <= 6 && br.right <= tr.left + 2,
+      };
+    });
+    expect(settingsHeaderGeometry.text).toBe('');
+    expect(settingsHeaderGeometry.width).toBe(36);
+    expect(settingsHeaderGeometry.height).toBe(36);
+    expect(settingsHeaderGeometry.radius).toBe('999px');
+    expect(settingsHeaderGeometry.sameRow).toBe(true);
+
+    // Accounts circular '+' button check
+    await page.locator('#nav [data-target="accounts"]').first().click();
+    const addBtnGeometry = await page.evaluate(() => {
+      const btn = document.getElementById('btn-show-add')!;
+      const h1 = document.querySelector<HTMLElement>('#accounts .page-header h1')!;
+      const br = btn.getBoundingClientRect();
+      const hr = h1.getBoundingClientRect();
+      return {
+        text: btn.textContent?.trim() || '',
+        width: Math.round(br.width),
+        height: Math.round(br.height),
+        radius: getComputedStyle(btn).borderRadius,
+        sameRow: Math.abs((br.top + br.height / 2) - (hr.top + hr.height / 2)) <= 6,
+      };
+    });
+    expect(addBtnGeometry.text).toBe('');
+    expect(addBtnGeometry.width).toBe(36);
+    expect(addBtnGeometry.height).toBe(36);
+    expect(addBtnGeometry.radius).toBe('999px');
+    expect(addBtnGeometry.sameRow).toBe(true);
+
+    // Billing center stays reachable on desktop (sidebar handles navigation; mobile tests verify circular back button)
+    await page.locator('#nav [data-target="dashboard"]').first().click();
+    await page.locator('#btn-open-billing').click();
+    await expect(page.locator('#billing-center')).toBeVisible();
+    await page.locator('[data-nav-page-target="dashboard"]').first().click();
+    await expect(page.locator('#dashboard')).toBeVisible();
+
+    // Logs full-screen, merged pill cover-expand & mutual accordion submenus
+    await page.locator('#nav [data-target="logs"]').first().click();
+    await page.locator('#btn-logs-more').click();
+    await expect(page.locator('#logs-overflow-menu')).toBeVisible();
+    await expect(page.locator('#logs .header-overflow-anchor')).toHaveClass(/covers-anchor/);
+    await page.locator('#btn-log-submenu-session').click();
+    await expect(page.locator('#log-submenu-session')).toBeVisible();
+    await page.locator('#btn-log-submenu-level').click();
+    await expect(page.locator('#log-submenu-level')).toBeVisible();
+    await expect(page.locator('#log-submenu-session')).toBeHidden();
+    await page.keyboard.press('Escape');
+  }
+
+  // Interactive scrubber drag reveals timestamp tooltip & merged pill leftward expansion on desktop
+  await page.locator('#nav [data-target="logs"]').first().click();
+  await page.locator('#btn-toggle-log-search').click();
+  await expect(page.locator('#logs-action-pill')).toHaveClass(/is-expanded/);
+  await expect.poll(() => page.locator('#logs-action-pill').evaluate(
+    pill => pill.getBoundingClientRect().width,
+  )).toBeGreaterThan(220);
+  await page.locator('#btn-clear-log-search').click();
+
+  // Drag scrubber track on desktop
+  const trackBox = await page.locator('#logs-scrubber-track').boundingBox();
+  expect(trackBox).not.toBeNull();
+  await page.mouse.move(trackBox!.x + trackBox!.width / 2, trackBox!.y + trackBox!.height * 0.25);
+  await page.mouse.down();
+  await page.mouse.move(trackBox!.x + trackBox!.width / 2, trackBox!.y + trackBox!.height * 0.35, {steps: 5});
+  await expect(page.locator('#logs-scrubber-track')).toHaveClass(/is-dragging/);
+  await expect(page.locator('#logs-scrubber-tooltip')).toBeVisible();
+  await expect(page.locator('#logs-scrubber-tooltip')).toContainText(/2026-11-28 14:\d{2}:\d{2}/);
+  await page.screenshot({path: 'test-results/verify-logs-scrubber-desktop.png'});
+  await page.mouse.up();
+  await expect(page.locator('#logs-scrubber-track')).not.toHaveClass(/is-dragging/);
+
+  // 2. Android mobile checks: circular 40px buttons across all 3 themes, page slide shadow & veil rules, keyboard scroll lock
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+
+  // Verify Android page-slide CSS preserves shadow & header fade veil (no paint containment or forced ::after hide)
+  const slideCssCheck = await page.evaluate(() => {
+    const main = document.getElementById('main-content')!;
+    const dash = document.getElementById('dashboard')!;
+    const hdr = dash.querySelector<HTMLElement>(':scope > .page-header')!;
+    main.classList.add('is-page-sliding', 'is-scrolled');
+    const pageContain = getComputedStyle(dash).contain;
+    const afterVis = getComputedStyle(hdr, '::after').visibility;
+    main.classList.remove('is-page-sliding', 'is-scrolled');
+    return {pageContain, afterVis};
+  });
+  expect(slideCssCheck.pageContain).not.toContain('paint');
+  expect(slideCssCheck.afterVis).toBe('visible');
+
+  for (const theme of ['basic', 'apple27', 'winui'] as const) {
+    await page.evaluate(name => { document.documentElement.dataset.theme = name; }, theme);
+    await page.locator('#nav [data-target="dashboard"]').first().click();
+    await page.locator('#btn-open-billing').click();
+    await expect(page.locator('#billing-center')).toBeVisible();
+    const mobileBillingBack = await page.evaluate(() => {
+      const btn = document.getElementById('btn-close-billing')!;
+      const h1 = document.querySelector<HTMLElement>('#billing-center .page-header h1')!;
+      const br = btn.getBoundingClientRect();
+      const hr = h1.getBoundingClientRect();
+      return {
+        text: btn.textContent?.trim() || '',
+        width: Math.round(br.width),
+        height: Math.round(br.height),
+        radius: getComputedStyle(btn).borderRadius,
+        sameRow: Math.abs((br.top + br.height / 2) - (hr.top + hr.height / 2)) <= 6 && br.right <= hr.left + 2,
+      };
+    });
+    expect(mobileBillingBack.text).toBe('');
+    expect(mobileBillingBack.width).toBe(40);
+    expect(mobileBillingBack.height).toBe(40);
+    expect(mobileBillingBack.radius).toBe('999px');
+    expect(mobileBillingBack.sameRow).toBe(true);
+    if (theme === 'apple27') {
+      await page.screenshot({path: 'test-results/verify-billing-mobile.png'});
+    }
+    await page.locator('#btn-close-billing').click();
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'basic'; });
+
+  await page.locator('#nav [data-target="accounts"]').first().click();
+  await expect(page.locator('#accounts.active')).toBeVisible();
+  const androidAddBtn = await page.locator('#btn-show-add').boundingBox();
+  expect(Math.round(androidAddBtn!.width)).toBe(40);
+  expect(Math.round(androidAddBtn!.height)).toBe(40);
+  await page.screenshot({path: 'test-results/verify-accounts-mobile.png'});
+
+  // Android soft keyboard locks root viewport and background scroll
+  await page.locator('#nav [data-target="diagnostics"]').first().click();
+  await page.locator('#nav [data-target="settings"]').first().click();
+  const keyboardLockResult = await page.evaluate(() => {
+    const main = document.getElementById('main-content')!;
+    main.scrollTop = 40;
+    const beforeTop = main.scrollTop;
+    (window as any).__nativeKeyboardChanged?.(true, 460);
+    window.dispatchEvent(new Event('resize'));
+    return new Promise<{htmlPos: string; mainOverflow: string; mainScrollTop: number; winScrollY: number; blockedOutsideTouch: boolean}>(resolve => {
+      requestAnimationFrame(() => {
+        window.scrollTo(0, 120);
+        const touchEv = new TouchEvent('touchmove', {
+          bubbles: true,
+          cancelable: true,
+          touches: [new Touch({identifier: 1, target: document.body, clientX: 100, clientY: 200})],
+        });
+        document.body.dispatchEvent(touchEv);
+        const result = {
+          htmlPos: getComputedStyle(document.documentElement).position,
+          mainOverflow: getComputedStyle(main).overflowY,
+          mainScrollTop: main.scrollTop,
+          winScrollY: window.scrollY,
+          blockedOutsideTouch: touchEv.defaultPrevented,
+        };
+        (window as any).__nativeKeyboardChanged?.(false, 844);
+        void beforeTop;
+        resolve(result);
+      });
+    });
+  });
+  expect(keyboardLockResult.htmlPos).toBe('fixed');
+  expect(keyboardLockResult.mainOverflow).toBe('hidden');
+  expect(keyboardLockResult.winScrollY).toBe(0);
+  expect(keyboardLockResult.blockedOutsideTouch).toBe(true);
+
+  await page.locator('#nav [data-target="logs"]').first().click();
+  await page.waitForTimeout(160);
+  await page.screenshot({path: 'test-results/verify-logs-mobile.png'});
 });

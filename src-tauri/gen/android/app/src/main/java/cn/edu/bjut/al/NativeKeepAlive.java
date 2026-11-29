@@ -12,6 +12,7 @@ public final class NativeKeepAlive {
         String configJson,
         String networkInfoJson,
         String accountHealthJson,
-        String reason
+        String reason,
+        String privateDirectory
     );
 }

@@ -38,6 +38,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 futures-util = "0.3"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 md5 = "0.7"
+minisign-verify = "0.2"
 sha2 = "0.10"
 base64 = "0.22"
 aes-gcm = "0.10"
@@ -99,5 +100,4 @@ arboard = "3.4.0"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-updater = "2"
-minisign-verify = "0.2"
 tauri-plugin-deep-link = "2"

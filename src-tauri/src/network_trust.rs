@@ -56,13 +56,10 @@ fn valid_dorm_ap_id(value: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric())
 }
 
-fn has_observed_dorm_suffix(value: &str, prefix: &str, allow_bare: bool) -> bool {
+fn has_observed_dorm_suffix(value: &str, prefix: &str) -> bool {
     let Some(suffix) = value.strip_prefix(prefix) else {
         return false;
     };
-    if suffix.is_empty() {
-        return allow_bare;
-    }
     // The measured AP identifier is consistently four ASCII letters/digits.
     // Requiring the complete suffix avoids turning a familiar-looking personal
     // hotspot such as `bjut-sushe-private` into a trusted campus identity.
@@ -87,40 +84,21 @@ enum DormitorySsidProfile {
 }
 
 fn dormitory_ssid_profile(normalized: &str) -> Option<DormitorySsidProfile> {
-    if normalized == "bjut-sushe" {
+    let rules = crate::network_rules::current();
+    if rules.campus.dorm_ssids.iter().any(|ssid| ssid == normalized) {
         return Some(DormitorySsidProfile::CampusInfrastructure);
     }
     if has_china_unicom_dorm_suffix(normalized) {
         return Some(DormitorySsidProfile::ChinaUnicomRouter);
     }
-    if has_observed_dorm_suffix(normalized, "bjut-sushe", false)
-        || has_observed_dorm_suffix(normalized, "bjutsushe", false)
-    {
-        return Some(DormitorySsidProfile::ManagedRouter);
-    }
-
-    // These exact spelling variants were present in the supplied multi-floor
-    // scans. Keep the list explicit instead of using edit distance, which could
-    // classify unrelated personal hotspots as a campus network.
-    [
-        "bj-sushe",
-        "bjit-sushe",
-        "bjur-sushe",
-        "bjut-suahe",
-        "bjut-sudhe",
-        "bjut-suhe",
-        "bjut-sushr",
-        "bjuy-sushe",
-        "bnut-sushe",
-    ]
-    .iter()
-    .any(|prefix| has_observed_dorm_suffix(normalized, prefix, false))
-    .then_some(DormitorySsidProfile::ManagedRouter)
+    rules.campus.dorm_prefixes.iter()
+        .any(|prefix| has_observed_dorm_suffix(normalized, prefix))
+        .then_some(DormitorySsidProfile::ManagedRouter)
 }
 
 pub(crate) fn campus_wifi_kind(ssid: &str) -> Option<CampusWifiKind> {
     let normalized = normalize_ssid(ssid);
-    if normalized == "bjut-wifi" {
+    if crate::network_rules::current().campus.public_ssids.contains(&normalized) {
         return Some(CampusWifiKind::Public);
     }
     dormitory_ssid_profile(&normalized).map(|_| CampusWifiKind::Dormitory)

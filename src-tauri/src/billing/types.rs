@@ -103,6 +103,7 @@ pub(crate) struct BillingServiceState {
     pub package_scheduled: bool,
     pub scheduled_package_id: Option<String>,
     pub scheduled_package: Option<String>,
+    pub renewal_monthly_fee_ten_thousandths: Option<i64>,
     pub consume_limit: Option<String>,
     pub current_cycle_spend: Option<String>,
     pub balance: Option<String>,

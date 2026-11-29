@@ -4,6 +4,7 @@ declare module '*?raw' {
 }
 
 interface AndroidBridgeApi {
+  observeNetworkChange?(): void;
   takeQuickAction?(): string | null;
   updateWidgetStatus?(status: string): void;
   setClipboardText(text: string): boolean;

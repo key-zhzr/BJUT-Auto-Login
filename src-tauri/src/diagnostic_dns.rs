@@ -1,7 +1,7 @@
 //! Read-only DNS checks on the system route, including split-horizon campus records.
 use crate::{
     campus_dns, make_diagnostic_step,
-    probe_transport::{self, Ipv6Resolution, IPV6_PROBE_HOST},
+    probe_transport::{self, Ipv6Resolution},
     DiagnosticStep,
 };
 use std::{net::IpAddr, time::Instant};
@@ -16,11 +16,12 @@ pub(crate) async fn diagnose(
     deadline: Deadline,
 ) -> DiagnosticStep {
     let started = Instant::now();
+    let ipv6_probe_host = crate::network_rules::current().probes.ipv6[0].host();
     let (public, ipv6, billing, gateway, servers) = futures_util::join!(
         lookup(network, PUBLIC_HOST, deadline),
         timeout_at(
             deadline,
-            probe_transport::resolve_ipv6(network, false, IPV6_PROBE_HOST)
+            probe_transport::resolve_ipv6(network, false, &ipv6_probe_host)
         ),
         lookup(network, BILLING_HOST, deadline),
         lookup(network, crate::LGN_HOST, deadline),
@@ -30,19 +31,19 @@ pub(crate) async fn diagnose(
         Ok(Ipv6Resolution { configured, public }) => {
             let ok = configured.is_ok();
             let mut detail = format!(
-                "{IPV6_PROBE_HOST}（AAAA，系统 DNS）：{}",
+                "{ipv6_probe_host}（AAAA，系统 DNS）：{}",
                 lookup_detail(&configured.map_err(|error| error.detail))
             );
             let public_ok = public.as_ref().is_some_and(Result::is_ok);
             if let Some(result) = public {
                 detail.push_str(&format!(
-                    "\n{IPV6_PROBE_HOST}（AAAA，公共 DNS 回退）：{}",
+                    "\n{ipv6_probe_host}（AAAA，公共 DNS 回退）：{}",
                     lookup_detail(&result.map_err(|error| error.detail))
                 ));
             }
             (ok, public_ok, detail)
         }
-        Err(_) => (false, false, format!("{IPV6_PROBE_HOST}（AAAA）：诊断超时")),
+        Err(_) => (false, false, format!("{ipv6_probe_host}（AAAA）：诊断超时")),
     };
     let public_ok = public.is_ok() || ipv6_ok;
     let ipv6_expected = network["ipv6"].as_array().is_some_and(|addresses| {

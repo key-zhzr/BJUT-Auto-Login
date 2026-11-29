@@ -90,20 +90,26 @@ fn amounts(text: &str, name: bool) -> Vec<i64> {
     {
         return Vec::new();
     }
-    text.match_indices('元')
-        .filter_map(|(at, _)| {
-            let before = &text[..at];
-            let after = &text[at + '元'.len_utf8()..];
-            if ["/年", "/GB", "/MB", "/小时", "/日", "/次", "／年"]
+    text.split(['，', ',', '；', ';', '。', '\n'])
+        .flat_map(|clause| clause.match_indices('元').map(move |(at, _)| (&clause[..at], &clause[at + '元'.len_utf8()..])))
+        .filter_map(|(before, after)| {
+            let after = after.trim_start();
+            let unit = after.trim_start_matches(['/', '／']).trim_start().to_ascii_uppercase();
+            let allocation_unit = unit
+                .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c.is_whitespace());
+            if ["GB", "MB", "KB", "TB", "年", "季度", "小时", "日", "次"]
                 .iter()
-                .any(|unit| after.trim_start().starts_with(unit))
+                .any(|kind| allocation_unit.starts_with(kind))
+                || ["超额", "超出", "超过", "超量", "用完后", "按量", "另购"]
+                    .iter()
+                    .any(|word| before.contains(word))
             {
                 return None;
             }
             let raw: String = before
                 .chars()
                 .rev()
-                .take_while(|c| c.is_ascii_digit() || *c == '.' || c.is_whitespace())
+                .take_while(|c| c.is_ascii_digit() || matches!(*c, '.' | '-') || c.is_whitespace())
                 .collect::<String>()
                 .chars()
                 .rev()
@@ -116,8 +122,8 @@ fn amounts(text: &str, name: bool) -> Vec<i64> {
                 .chars()
                 .rev()
                 .collect();
-            let monthly = after.trim_start().starts_with("/月")
-                || after.trim_start().starts_with("／月")
+            let monthly = after.starts_with("/月")
+                || after.starts_with("／月")
                 || ["月租", "包月", "每月", "基本费"]
                     .iter()
                     .any(|word| nearby.contains(word));
@@ -131,17 +137,20 @@ fn amounts(text: &str, name: bool) -> Vec<i64> {
 
 pub(crate) fn monthly_fee(name: &str, detail: &str) -> Option<i64> {
     let mut values = amounts(detail, false);
-    if values.is_empty() {
-        values = amounts(name, true);
+    values.extend(amounts(name, true));
+    if [name, detail].iter().any(|text| {
+        text.contains("免月租") || text.contains("月租免费") || text.contains("免基本月费")
+    }) {
+        values.push(0);
     }
     values.sort();
     values.dedup();
     (values.len() == 1).then(|| values[0])
 }
 
-pub(crate) fn insufficient(balance: &str, name: &str, detail: &str) -> Option<(i64, i64)> {
+pub(crate) fn insufficient(balance: &str, fee: Option<i64>) -> Option<(i64, i64)> {
     let balance = money(balance)?;
-    let fee = monthly_fee(name, detail)?;
+    let fee = fee?;
     (balance < fee).then_some((balance, fee))
 }
 
@@ -209,14 +218,28 @@ mod tests {
         assert_eq!(monthly_fee("100元年套餐", ""), None);
         assert_eq!(monthly_fee("未知套餐", ""), None);
         assert_eq!(monthly_fee("套餐", "月租10元或月租20元"), None);
+        for (name, quota, fee) in [
+            ("0元套餐（默认套餐）", "40GB（免费赠送）", 0),
+            ("0元套餐（默认套餐）", "0GB", 0),
+            ("10元套餐", "80GB", 10),
+            ("20元套餐", "160GB", 20),
+            ("30元套餐", "240GB", 30),
+            ("60元套餐", "550GB", 60),
+            ("150元的包月不限量套餐", "不限量", 150),
+        ] {
+            assert_eq!(monthly_fee(name, &format!("{quota}，超额 1 元 3 GB")), Some(fee * 10_000));
+        }
+        assert_eq!(monthly_fee("套餐", "每月免费赠送40GB，超额按 1 元 3 GB"), None);
+        assert_eq!(monthly_fee("套餐", "每月 1 元 3GB"), None);
+        assert_eq!(monthly_fee("20元套餐", "月租30元"), None);
     }
     #[test]
     fn negative_balances_and_exact_fee_boundaries_are_preserved() {
         assert_eq!(money("-0.0001 元"), Some(-1));
         assert_eq!(money("￥10.50"), Some(105_000));
         assert_eq!(money("--"), None);
-        assert!(insufficient("10.0000", "10元套餐", "").is_none());
-        assert!(insufficient("9.9999", "10元套餐", "").is_some());
-        assert!(insufficient("100", "未知套餐", "").is_none());
+        assert!(insufficient("10.0000", Some(100_000)).is_none());
+        assert!(insufficient("9.9999", Some(100_000)).is_some());
+        assert!(insufficient("100", None).is_none());
     }
 }

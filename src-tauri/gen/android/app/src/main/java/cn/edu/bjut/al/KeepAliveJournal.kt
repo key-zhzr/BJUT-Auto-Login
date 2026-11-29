@@ -12,6 +12,7 @@ import java.util.Locale
 
 object KeepAliveJournal {
     private const val FILE_NAME = "keepalive-journal.log"
+    private val levels = listOf("debug", "info", "warning", "error")
 
     private fun dataDirectory(context: Context): File =
         File(context.applicationInfo.dataDir)
@@ -49,11 +50,20 @@ object KeepAliveJournal {
         context: Context,
         message: String,
         type: String = "info",
-        module: String = "Android后台"
+        module: String = "Android后台",
+        outcome: String? = null
     ) {
         try {
+            val level = normalizedLevel(type)
+            val preferences = context.applicationContext.getSharedPreferences("service_state", Context.MODE_PRIVATE)
+            val threshold = preferences.getString("log_level", null) ?: runCatching {
+                org.json.JSONObject(NetworkHelper.getSecureConfig(context)).optString("log_level", "info")
+                    .also { preferences.edit().putString("log_level", it).apply() }
+            }.getOrDefault("info")
+            if (levels.indexOf(level) < levels.indexOf(normalizedLevel(threshold))) return
             val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-            val safeType = type.replace(Regex("[^a-z]"), "").ifEmpty { "info" }
+            val successful = outcome == "success" || type in listOf("success", "info:success")
+            val safeType = if (level == "info" && successful) "info:success" else level
             val safeModule = module.replace('\n', ' ').replace('\r', ' ')
             val safeMessage = message.replace('\n', ' ').replace('\r', ' ')
             migrateLegacyJournal(context).appendText(
@@ -63,6 +73,13 @@ object KeepAliveJournal {
         } catch (_: Exception) {
             // The foreground service must not fail just because diagnostics cannot be written.
         }
+    }
+
+    private fun normalizedLevel(raw: String): String = when (raw.trim().lowercase(Locale.ROOT)) {
+        "trace", "debug" -> "debug"
+        "warn", "warning" -> "warning"
+        "err", "error", "fatal", "crit", "alert", "emerg" -> "error"
+        else -> "info"
     }
 
     @JvmStatic

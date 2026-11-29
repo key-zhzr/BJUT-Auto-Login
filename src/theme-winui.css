@@ -572,50 +572,57 @@
   background: transparent;
 }
 
-/* Windows 11 Settings BreadcrumbBar header */
-:root[data-theme="winui"] #settings .settings-header-copy:has(#btn-settings-back:not([hidden])) {
+/* Windows 11 Inline Circular Secondary Header & Action Buttons */
+:root[data-theme="winui"] .page-header .settings-header-copy,
+:root[data-theme="winui"] .page-header .billing-center-heading {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.72rem;
+  min-width: 0;
 }
 
-:root[data-theme="winui"] #btn-settings-back {
-  min-height: auto;
-  margin: 0 0 var(--win-space-1) -6px;
-  padding: 2px 6px;
-  border: 0;
-  border-radius: var(--win-radius-control);
-  color: var(--win-text-secondary);
-  background: transparent;
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 36px;
-  letter-spacing: -0.012em;
-  gap: 6px;
+:root[data-theme="winui"] .page-circle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid var(--win-control-stroke);
+  background: var(--win-control-fill);
+  color: var(--win-text-primary);
+  box-shadow: var(--win-shadow-control);
+  flex: 0 0 auto;
 }
 
-:root[data-theme="winui"] #btn-settings-back > svg {
-  display: none;
+:root[data-theme="winui"] .page-circle-btn svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 
-:root[data-theme="winui"] #btn-settings-back::after {
-  content: "›";
-  margin-left: 8px;
-  color: var(--win-text-tertiary);
-  font-weight: 400;
+:root[data-theme="winui"] .page-circle-btn-primary {
+  background: var(--win-accent);
+  border-color: transparent;
+  color: var(--win-text-on-accent, #fff);
+  box-shadow: var(--win-shadow-control);
 }
 
-@media (max-width: 600px) {
-  :root[data-theme="winui"] #btn-settings-back {
-    margin-left: -4px;
-    font-size: 18px;
-    line-height: 26px;
-  }
+:root[data-theme="winui"] body.is-android .page-circle-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+}
 
-  :root[data-theme="winui"] #settings .settings-header-copy:has(#btn-settings-back:not([hidden])) > h1 {
-    font-size: 22px;
-    line-height: 28px;
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme="winui"] body:not(.is-android) .page-circle-btn:not(.page-circle-btn-primary):hover:not(:disabled) {
+    background: var(--win-control-hover, var(--theme-hover-bg));
   }
 }
 
@@ -778,7 +785,7 @@
 
 :root[data-theme="winui"] .billing-back-button {
   border: 1px solid var(--win-control-stroke-rest);
-  border-radius: var(--win-radius-control);
+  border-radius: 999px;
   background: var(--win-control-fill-rest);
   color: var(--win-text-primary);
 }
@@ -1941,4 +1948,24 @@
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
+}
+
+/* Cascade-safe circular icon-only back/add action buttons for WinUI */
+:root[data-theme="winui"] :is(.page-circle-btn, .btn.page-circle-btn, .btn-primary.page-circle-btn) {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
+}
+
+:root[data-theme="winui"] body.is-android :is(.page-circle-btn, .btn.page-circle-btn, .btn-primary.page-circle-btn) {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 999px;
 }

@@ -7,15 +7,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -57,9 +52,6 @@ class KeepAliveService : Service() {
         private const val LOGIN_NOTIFICATION_ID = 102
         private const val BACKGROUND_NOTIFICATION_ID = 103
         private const val ENGINE_HEARTBEAT_MAX_AGE = 35_000L
-        private const val IP_POLL_INTERVAL = 3_000L
-        private const val NETWORK_READY_POLL_INTERVAL = 1_000L
-        private const val NETWORK_READY_MAX_ATTEMPTS = 10
         private const val SERVICE_HEARTBEAT_INTERVAL = 30_000L
         private const val MIN_CHECK_INTERVAL_SECONDS = 5L
         private const val CELLULAR_CHECK_INTERVAL_SECONDS = 300L
@@ -68,16 +60,8 @@ class KeepAliveService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val checkInProgress = AtomicBoolean(false)
-    private var connectivityManager: ConnectivityManager? = null
-    private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
-    private var wifiNetworkCallback: ConnectivityManager.NetworkCallback? = null
-    private var ethernetNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var pausedUntil = 0L
-    private var lastNetworkSignature = ""
-    private var lastNetworkEventAt = 0L
-    private var lastLocalIp = ""
-    @Volatile private var networkReadyGeneration = 0L
-    @Volatile private var networkReadyRunnable: Runnable? = null
+    private var pendingNetworkCheck: String? = null
     @Volatile private var notificationSettings = AndroidNotificationSettings()
     private val lastEventMessages = ConcurrentHashMap<String, String>()
     @Volatile private var lastStatusCategory = "network"
@@ -89,30 +73,10 @@ class KeepAliveService : Service() {
     private val periodicCheckRunnable = object : Runnable {
         override fun run() {
             if (destroyed) return
-            if (!isPaused() && !interfaceIsForeground() && networkReadyRunnable == null) {
+            if (!isPaused() && !interfaceIsForeground()) {
                 performHeadlessCheck("后台定时检测", false)
             }
             schedulePeriodicCheck()
-        }
-    }
-
-    private val ipPollRunnable = object : Runnable {
-        override fun run() {
-            if (destroyed) return
-            val currentIp = NetworkHelper.getPhysicalNetworkIp(this@KeepAliveService)
-            if (currentIp != lastLocalIp) {
-                val previousIp = lastLocalIp
-                lastLocalIp = currentIp
-                preferences.edit().putString("last_physical_ip", currentIp).apply()
-                if (previousIp.isNotEmpty() || currentIp.isNotEmpty()) {
-                    KeepAliveJournal.append(
-                        this@KeepAliveService,
-                        "物理网络 IPv4 发生变化：${previousIp.ifEmpty { "未分配" }} -> ${currentIp.ifEmpty { "未分配" }}，触发完整检测"
-                    )
-                    scheduleNetworkReadyCheck("IPv4变化")
-                }
-            }
-            handler.postDelayed(this, max(IP_POLL_INTERVAL, preferences.getInt("adaptive_poll_seconds", 3) * 1000L))
         }
     }
 
@@ -150,12 +114,12 @@ class KeepAliveService : Service() {
         notificationSettings = loadNotificationSettings()
         createNotificationChannels()
         startAsForeground()
-        lastLocalIp = NetworkHelper.getPhysicalNetworkIp(this)
-        preferences.edit().putString("last_physical_ip", lastLocalIp).apply()
-        registerNetworkCallback()
+        preferences.edit().remove("last_ssid").remove("last_bssid").apply()
+        AndroidNetworkChanges.observeBackground(this) {
+            dispatchNetworkChange("系统网络变化")
+        }
         scheduleAutomaticResume()
         schedulePeriodicCheck(12_000L)
-        handler.postDelayed(ipPollRunnable, IP_POLL_INTERVAL)
         handler.post(serviceHeartbeatRunnable)
     }
 
@@ -178,7 +142,7 @@ class KeepAliveService : Service() {
                     this,
                     "用户通过常驻通知触发立即检测；已交给${if (useInterfaceEngine) "界面核心" else "Rust 无界面核心"}"
                 )
-                if (useInterfaceEngine) sendCommand(COMMAND_CHECK) else performHeadlessCheck("通知栏立即检测", true)
+                if (useInterfaceEngine) sendCommand(COMMAND_CHECK) else performHeadlessCheck("通知栏立即检测", true, queueIfBusy = true)
             }
             ACTION_PAUSE -> pauseAutomaticLogin()
             ACTION_RESUME -> resumeAutomaticLogin()
@@ -218,24 +182,11 @@ class KeepAliveService : Service() {
 
     override fun onDestroy() {
         destroyed = true
-        defaultNetworkCallback?.let { callback ->
-            try { connectivityManager?.unregisterNetworkCallback(callback) } catch (_: Exception) {}
-        }
-        wifiNetworkCallback?.let { callback ->
-            try { connectivityManager?.unregisterNetworkCallback(callback) } catch (_: Exception) {}
-        }
-        ethernetNetworkCallback?.let { callback ->
-            try { connectivityManager?.unregisterNetworkCallback(callback) } catch (_: Exception) {}
-        }
-        defaultNetworkCallback = null
-        wifiNetworkCallback = null
-        ethernetNetworkCallback = null
+        AndroidNetworkChanges.observeBackground(this, null)
         handler.removeCallbacks(periodicCheckRunnable)
-        handler.removeCallbacks(ipPollRunnable)
         handler.removeCallbacks(serviceHeartbeatRunnable)
         handler.removeCallbacks(automaticResumeRunnable)
-        networkReadyRunnable?.let(handler::removeCallbacks)
-        networkReadyRunnable = null
+        pendingNetworkCheck = null
         preferences.edit().putLong("service_heartbeat", 0L).apply()
         KeepAliveJournal.append(this, "Android 前台保活服务 onDestroy；若并非用户关闭，将安排恢复", "error")
         KeepAliveRestartScheduler.schedule(this, 15_000L, "service_destroyed")
@@ -450,63 +401,12 @@ class KeepAliveService : Service() {
         )
     }
 
-    @Synchronized
-    private fun notifyNetworkChanged(signature: String) {
-        // A cached Wi-Fi identity must never cross a default-network event.
-        // Older releases persisted these fields, so remove them before the
-        // debounce check as a one-time compatibility cleanup.
-        preferences.edit().remove("last_ssid").remove("last_bssid").apply()
-        val now = SystemClock.elapsedRealtime()
-        if (signature == lastNetworkSignature || now - lastNetworkEventAt < 1_500L) return
-        lastNetworkSignature = signature
-        lastNetworkEventAt = now
-        scheduleNetworkReadyCheck("系统网络事件")
-    }
-
-    @Synchronized
-    private fun scheduleNetworkReadyCheck(reason: String) {
-        networkReadyGeneration += 1
-        val generation = networkReadyGeneration
-        networkReadyRunnable?.let(handler::removeCallbacks)
-        var attempts = 0
-        val poll = object : Runnable {
-            override fun run() {
-                if (destroyed || generation != networkReadyGeneration) return
-                attempts += 1
-                val currentIp = NetworkHelper.getPhysicalNetworkIp(this@KeepAliveService)
-                if (currentIp.isNotEmpty()) {
-                    lastLocalIp = currentIp
-                    preferences.edit().putString("last_physical_ip", currentIp).apply()
-                    networkReadyRunnable = null
-                    KeepAliveJournal.append(
-                        this@KeepAliveService,
-                        "$reason 后第 $attempts 次检查取得物理网络 IPv4：$currentIp，触发完整检测"
-                    )
-                    dispatchNetworkChange("$reason-IP已就绪", true)
-                    return
-                }
-                if (attempts >= NETWORK_READY_MAX_ATTEMPTS) {
-                    networkReadyRunnable = null
-                    KeepAliveJournal.append(
-                        this@KeepAliveService,
-                        "$reason 后连续 $NETWORK_READY_MAX_ATTEMPTS 次仍未取得物理网络 IPv4，更新离线状态"
-                    )
-                    dispatchNetworkChange("$reason-IP未就绪", true)
-                    return
-                }
-                handler.postDelayed(this, NETWORK_READY_POLL_INTERVAL)
-            }
-        }
-        networkReadyRunnable = poll
-        handler.postDelayed(poll, NETWORK_READY_POLL_INTERVAL)
-    }
-
-    private fun dispatchNetworkChange(reason: String, fullDetails: Boolean) {
+    private fun dispatchNetworkChange(reason: String) {
         if (isPaused()) return
         if (interfaceIsForeground()) {
-            sendCommand(COMMAND_NETWORK_CHANGED)
+            sendCommand(if (reason == "通知栏立即检测") COMMAND_CHECK else COMMAND_NETWORK_CHANGED)
         } else {
-            performHeadlessCheck(reason, fullDetails)
+            performHeadlessCheck(reason, true, queueIfBusy = true)
         }
     }
 
@@ -541,9 +441,12 @@ class KeepAliveService : Service() {
         return NetworkHelper.getNetworkInfo(this, fullDetails, authStack)
     }
 
-    private fun performHeadlessCheck(reason: String, fullDetails: Boolean) {
+    private fun performHeadlessCheck(reason: String, fullDetails: Boolean, queueIfBusy: Boolean = false) {
         if (destroyed || !preferences.getBoolean("auto_login_enabled", false) || isPaused()) return
-        if (!checkInProgress.compareAndSet(false, true)) return
+        if (!checkInProgress.compareAndSet(false, true)) {
+            if (queueIfBusy) pendingNetworkCheck = reason
+            return
+        }
         try {
             worker.execute {
                 try {
@@ -590,7 +493,8 @@ class KeepAliveService : Service() {
                                     config,
                                     networkInfo,
                                     accountHealth,
-                                    reason
+                                    reason,
+                                    applicationInfo.dataDir
                                 )
                             )
                         } finally {
@@ -655,7 +559,8 @@ class KeepAliveService : Service() {
                                             config,
                                             networkInfo,
                                             NetworkHelper.getAccountHealth(this),
-                                            "$reason（发送凭据前身份复核）"
+                                            "$reason（发送凭据前身份复核）",
+                                            applicationInfo.dataDir
                                         )
                                     )
                                 } finally {
@@ -701,7 +606,8 @@ class KeepAliveService : Service() {
                                 this,
                                 item.optString("message", "后台检测完成"),
                                 item.optString("type", "info"),
-                                item.optString("module", "Android后台")
+                                item.optString("module", "Android后台"),
+                                item.optString("outcome")
                             )
                         }
                     }
@@ -727,80 +633,18 @@ class KeepAliveService : Service() {
                     )
                     if (!destroyed) publishStatus("background", statusText)
                 } finally {
-                    checkInProgress.set(false)
-                    if (!destroyed) handler.post { schedulePeriodicCheck() }
+                    handler.post {
+                        checkInProgress.set(false)
+                        if (destroyed) return@post
+                        val pending = pendingNetworkCheck
+                        pendingNetworkCheck = null
+                        if (pending != null) dispatchNetworkChange(pending)
+                        schedulePeriodicCheck()
+                    }
                 }
             }
         } catch (_: RejectedExecutionException) {
             checkInProgress.set(false)
-        }
-    }
-
-    private fun registerNetworkCallback() {
-        try {
-            val manager = getSystemService(ConnectivityManager::class.java)
-            connectivityManager = manager
-            val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = notifyNetworkChanged("available:${network.hashCode()}")
-
-                override fun onLost(network: Network) = notifyNetworkChanged("lost:${network.hashCode()}")
-
-                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    val signature = "cap:${network.hashCode()}:" +
-                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) + ":" +
-                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) + ":" +
-                        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) + ":" +
-                        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
-                    notifyNetworkChanged(signature)
-                }
-            }
-            defaultNetworkCallback = callback
-            manager.registerDefaultNetworkCallback(callback)
-            val wifiCallback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = notifyNetworkChanged("wifi-available:${network.hashCode()}")
-
-                override fun onLost(network: Network) = notifyNetworkChanged("wifi-lost:${network.hashCode()}")
-
-                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    val signature = "wifi-cap:${network.hashCode()}:" +
-                        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) + ":" +
-                        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
-                    notifyNetworkChanged(signature)
-                }
-            }
-            wifiNetworkCallback = wifiCallback
-            manager.registerNetworkCallback(
-                NetworkRequest.Builder()
-                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                    .build(),
-                wifiCallback
-            )
-            val ethernetCallback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) =
-                    notifyNetworkChanged("ethernet-available:${network.hashCode()}")
-
-                override fun onLost(network: Network) =
-                    notifyNetworkChanged("ethernet-lost:${network.hashCode()}")
-
-                override fun onCapabilitiesChanged(
-                    network: Network,
-                    capabilities: NetworkCapabilities
-                ) {
-                    val signature = "ethernet-cap:${network.hashCode()}:" +
-                        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) + ":" +
-                        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
-                    notifyNetworkChanged(signature)
-                }
-            }
-            ethernetNetworkCallback = ethernetCallback
-            manager.registerNetworkCallback(
-                NetworkRequest.Builder()
-                    .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
-                    .build(),
-                ethernetCallback
-            )
-        } catch (error: Exception) {
-            KeepAliveJournal.append(this, "注册系统网络回调失败：${error.javaClass.simpleName}", "error")
         }
     }
 

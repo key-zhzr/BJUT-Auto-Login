@@ -5,8 +5,15 @@ import { RouterWorkbench } from './router-workbench';
 import { setVisible, animateResize } from './layout-motion';
 
 interface ConnectionInfo {address:string;username:string;certificate:string|null;allowHttp:boolean;autoReconnectReady?:boolean;networkName?:string;}
-export function setupRouterControl(getAccounts:()=>AccountView[],log:(message:string)=>void,
-  confirmCertificate:(text:string,title:string,confirmLabel:string)=>Promise<boolean>):RouterWorkbench {
+export function setupRouterControl(
+  getAccounts: () => AccountView[],
+  log: (message: string) => void,
+  confirmCertificate: (text: string, title: string, confirmLabel: string) => Promise<boolean>,
+  logHooks?: {
+    onLogsAvailabilityChange?: (available: boolean) => void;
+    onRouterLogsUpdated?: (text: string, errorMessage?: string) => void;
+  },
+): RouterWorkbench {
   const byId=(id:string)=>document.getElementById(id)!;
   const form=byId('router-connect-form') as HTMLFormElement;
   const address=byId('router-address') as HTMLInputElement,username=byId('router-username') as HTMLInputElement,password=byId('router-password') as HTMLInputElement;
@@ -18,7 +25,7 @@ export function setupRouterControl(getAccounts:()=>AccountView[],log:(message:st
   let paused=localStorage.getItem('bjut_router_paused')==='true',returnFocus:HTMLElement|null=null;
   address.value=localStorage.getItem('bjut_router_address') || 'https://192.168.1.1';
   username.value=localStorage.getItem('bjut_router_username') || 'root';certificate.value=localStorage.getItem('bjut_router_certificate') || '';allowHttp.checked=localStorage.getItem('bjut_router_allow_http')==='true';
-  const workbench=new RouterWorkbench({connect:openConnection,refresh,login:loginUplink,log,confirm:confirmCertificate});
+  const workbench=new RouterWorkbench({connect:openConnection,refresh,login:loginUplink,log,confirm:confirmCertificate,...logHooks});
   function matchesResume() {return !!resumeInfo && resumeInfo.autoReconnectReady!==false && address.value.trim()===resumeInfo.address && username.value.trim()===resumeInfo.username && (certificate.value.trim()||null)===(resumeInfo.certificate||null) && allowHttp.checked===resumeInfo.allowHttp;}
   function updatePasswordField() {password.required=!matchesResume();password.placeholder=matchesResume()?'已保存，可直接连接':'管理密码';}
   for(const input of [address,username,certificate,allowHttp])input.addEventListener('input',updatePasswordField);

@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "campus": {
+    "public_ssids": ["bjut-wifi"],
+    "dorm_ssids": ["bjut-sushe"],
+    "dorm_prefixes": [
+      "bjut-sushe", "bjutsushe", "bj-sushe", "bjit-sushe", "bjur-sushe",
+      "bjut-suahe", "bjut-sudhe", "bjut-suhe", "bjut-sushr", "bjuy-sushe", "bnut-sushe"
+    ],
+    "dorm_signals": [["eportal"], ["user_account"]],
+    "wifi_signals": [["drcom"], ["ddddd"], ["0mkkey"]],
+    "lgn_signals": [
+      ["dr.comwebloginid_", "authuserfield", "ddddd"],
+      ["name=\"v6ip\""], ["name='v6ip'"], ["lgn.bjut.edu.cn"]
+    ]
+  },
+  "login": {
+    "dorm": { "path": "/eportal/portal/login", "callback": "dr1003", "js_version": "4.2.1", "terminal_type": "1" },
+    "wifi": { "path": "/drcom/login", "callback": "dr1003", "js_version": "4.1", "terminal_type": "1" },
+    "lgn": { "path": "/eportal/portal/login", "callback": "dr1005", "js_version": "4.2.2", "terminal_type": "3" },
+    "lgn_program_index": "o4OBee1755497815",
+    "lgn_page_index": "cHAmjX1755497856"
+  },
+  "probes": {
+    "system": [
+      { "url": "https://connectivitycheck.gstatic.com/generate_204", "expect": "no_content" },
+      { "url": "https://cp.cloudflare.com/generate_204", "expect": "no_content" },
+      { "url": "http://captive.apple.com/hotspot-detect.html", "expect": "apple" },
+      { "url": "http://www.msftconnecttest.com/connecttest.txt", "expect": "microsoft" }
+    ],
+    "ipv4": [
+      { "url": "http://www.msftconnecttest.com/connecttest.txt", "expect": "microsoft" },
+      { "url": "http://captive.apple.com/hotspot-detect.html", "expect": "apple" },
+      { "url": "https://cp.cloudflare.com/generate_204", "expect": "no_content" }
+    ],
+    "ipv6": [
+      { "url": "http://ipv6.msftconnecttest.com/connecttest.txt", "expect": "microsoft" },
+      { "url": "http://captive.apple.com/hotspot-detect.html", "expect": "apple" },
+      { "url": "https://cp.cloudflare.com/generate_204", "expect": "no_content" }
+    ]
+  }
+}

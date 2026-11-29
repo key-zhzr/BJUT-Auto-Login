@@ -784,7 +784,10 @@ body.is-desktop main {
 }
 
 .billing-center-header > div { min-width: 0; }
-.billing-center-heading { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; }
+.billing-center-heading { display: flex; flex-direction: row; align-items: center; gap: 0.72rem; min-width: 0; }
+.billing-center-heading h1,
+.settings-header-copy h1,
+.accounts-header h1 { margin-bottom: 0; }
 
 #billing-center {
   min-width: 0;
@@ -866,33 +869,35 @@ body.is-desktop main {
 .billing-back-button {
   display: inline-flex;
   align-items: center;
-  gap: 0.38rem;
-  width: fit-content;
-  min-height: 2.05rem;
-  margin-bottom: 0.25rem;
-  padding: 0.25rem 0.72rem 0.25rem 0.5rem;
-  border: 1px solid var(--card-border);
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--theme-border, var(--card-border));
   border-radius: 999px;
-  color: var(--text-muted);
-  background: var(--theme-subtle-bg, rgba(148, 163, 184, 0.12));
+  color: var(--theme-text, var(--text-main));
+  background: var(--theme-subtle-bg, rgba(148, 163, 184, 0.14));
   font: inherit;
-  font-size: 0.82rem;
-  font-weight: 500;
   cursor: pointer;
-  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease, transform 160ms ease;
+  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease, transform 140ms ease;
 }
 
 .billing-back-button:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.95);
 }
 
 body.is-android .billing-back-button {
-  min-height: 38px;
-  padding: 0.35rem 0.85rem 0.35rem 0.6rem;
-  font-size: 0.88rem;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
 }
 
-.billing-back-button svg { width: 15px; height: 15px; flex-shrink: 0; }
+.billing-back-button svg { width: 18px; height: 18px; flex-shrink: 0; }
 body.is-desktop .billing-back-button { display: none; }
 
 @media (min-width: 769px) {
@@ -2173,6 +2178,7 @@ input:focus {
 .log-time { color: var(--text-muted); margin-right: 1rem; }
 .log-info { color: var(--text-main); }
 .log-error { color: var(--error); }
+.log-warning { color: var(--warning); }
 .log-success { color: var(--success); }
 
 .password-missing {
@@ -3045,46 +3051,69 @@ body.is-android .diagnostic-info-icon-btn {
 
 /* Settings Overview & Secondary Sub-pages */
 .settings-header {
-  align-items: flex-start;
+  align-items: center;
 }
 
 .settings-header-copy {
   min-width: 0;
-  display: grid;
-  gap: 0.25rem;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.72rem;
+}
+
+.page-circle-btn,
+.btn.page-circle-btn,
+.btn-primary.page-circle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid var(--theme-border, var(--card-border));
+  background: var(--theme-subtle-bg, rgba(148, 163, 184, 0.14));
+  color: var(--theme-text, var(--text-main));
+  font: inherit;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease, transform 140ms ease, box-shadow 160ms ease;
+}
+
+.page-circle-btn svg,
+.btn.page-circle-btn svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.page-circle-btn-primary,
+.btn-primary.page-circle-btn-primary {
+  background: var(--primary-color);
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(var(--primary-rgb), 0.28);
 }
 
 .settings-back-button {
   display: inline-flex;
   align-items: center;
-  gap: 0.38rem;
-  width: fit-content;
-  min-height: 2.05rem;
-  margin-bottom: 0.25rem;
-  padding: 0.25rem 0.72rem 0.25rem 0.5rem;
-  border: 1px solid var(--card-border);
-  border-radius: 999px;
-  background: var(--theme-subtle-bg, rgba(148, 163, 184, 0.12));
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 0.82rem;
-  font-weight: 500;
+  justify-content: center;
   cursor: pointer;
-  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease, transform 160ms ease;
 }
 
-.settings-back-button[hidden] {
-  display: none;
+.settings-back-button[hidden],
+.page-circle-btn[hidden] {
+  display: none !important;
 }
 
-.settings-back-button svg {
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
-}
-
-.settings-back-button:active:not(:disabled) {
-  transform: scale(0.98);
+.settings-back-button:active:not(:disabled),
+.page-circle-btn:active:not(:disabled) {
+  transform: scale(0.95);
 }
 
 .settings-container,
@@ -4487,7 +4516,7 @@ body.is-android .diagnostic-info-icon-btn {
 
 /* Android global touch-target ergonomics & zero synthetic hover */
 body.is-android :is(
-  .btn:not(.btn-icon),
+  .btn:not(.btn-icon):not(.page-circle-btn),
   .custom-select-trigger,
   .custom-select.form-select .custom-select-trigger,
   .log-filters input,
@@ -4497,10 +4526,13 @@ body.is-android :is(
   min-height: 44px;
 }
 
-body.is-android .settings-back-button {
-  min-height: 38px;
-  padding: 0.35rem 0.85rem 0.35rem 0.6rem;
-  font-size: 0.88rem;
+body.is-android :is(.page-circle-btn, .btn.page-circle-btn, .btn-primary.page-circle-btn, .settings-back-button) {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 999px;
 }
 
 body.is-android .btn-icon:not(.toggle-password) {
@@ -5708,24 +5740,67 @@ html:root[data-theme] body :is(button, [role="button"], summary, input, .custom-
 .network-events-panel { margin-bottom: 1rem; }
 .network-events-panel > summary { color: var(--text-main); font-weight: 600; }
 
-/* The keyboard owns the bottom of an Android screen. Do not keep the normal
-   navigation spacer inside the shortened scroll area. Theme geometry at rest
-   is unchanged. */
-html.keyboard-open { height: var(--app-viewport-height); overflow: hidden; }
+/* The keyboard owns the bottom of an Android screen. Hard-lock the root viewport
+   and background page so touching outside a genuinely overflowing dialog/logs view
+   never exposes blank viewport space. */
+html.keyboard-open {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: var(--app-viewport-height);
+  overflow: hidden !important;
+  overscroll-behavior: none;
+  touch-action: none;
+}
 :root body.is-android.keyboard-open {
-  height: var(--app-viewport-height); min-height: 0; max-height: var(--app-viewport-height);
-  padding-bottom: 0; overflow: hidden;
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: var(--app-viewport-height);
+  min-height: 0;
+  max-height: var(--app-viewport-height);
+  padding-bottom: 0;
+  overflow: hidden !important;
+  overscroll-behavior: none;
+  touch-action: none;
 }
 :root body.is-android.keyboard-open #nav,
 :root body.is-android.keyboard-open .billing-mobile-nav { display: none !important; }
-:root body.is-android.keyboard-open .app-container { height: 100%; min-height: 0; }
-:root body.is-android.keyboard-open main {
-  min-height: 0; max-height: 100%; padding-bottom: 1rem !important;
-  overflow-y: auto; overscroll-behavior-y: none;
+:root body.is-android.keyboard-open .app-container {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden !important;
 }
-:root body.is-android.keyboard-open .logs-container { min-height: 0; }
-:root body.is-android.keyboard-open .modal-overlay { height: var(--app-viewport-height); }
-:root body.is-android.keyboard-open .modal-content { max-height: calc(var(--app-viewport-height) - 2rem); }
+:root body.is-android.keyboard-open main,
+:root body.is-android.keyboard-open #main-content {
+  min-height: 0;
+  max-height: 100%;
+  padding-bottom: 0 !important;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  touch-action: none;
+}
+:root body.is-android.keyboard-open .logs-container {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+:root body.is-android.keyboard-open .modal-overlay {
+  height: var(--app-viewport-height);
+  overflow: hidden;
+  touch-action: none;
+}
+:root body.is-android.keyboard-open .modal-content {
+  max-height: calc(var(--app-viewport-height) - 1.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+:root body.is-android.keyboard-open .custom-select-options {
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
 .account-health-summary { display: flex; align-items: center; justify-content: space-between; gap: 1rem; cursor: pointer; }
 .account-health-summary span { color: var(--text-muted); font-size: .82rem; }
 #account-health-panel[open] .account-health-summary { margin-bottom: 1rem; }
@@ -5809,8 +5884,10 @@ html.keyboard-open { height: var(--app-viewport-height); overflow: hidden; }
 .router-connect-form input:focus, .router-certificate-details textarea:focus { outline: 2px solid var(--primary-color); outline-offset: 2px; }
 
 .router-dashboard, .router-page-panel { padding: 1.25rem; margin-block: 1rem; min-width: 0; }
-.router-panel-header { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.router-panel-header { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: nowrap; }
 .router-panel-header h3 { font-size: 1rem; margin: 0; }
+#router-accounts-count { margin-right: auto; font-size: .82rem; color: var(--text-muted); }
+.router-panel-header .page-circle-btn { margin-left: auto; }
 .router-panel-header p, .router-page-panel p { margin-block: .5rem; color: var(--text-muted); overflow-wrap: anywhere; }
 .router-local-heading { font-size: .85rem; color: var(--text-muted); margin: 1rem 0 .75rem; }
 .router-port-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .85rem; padding-block: .75rem; }

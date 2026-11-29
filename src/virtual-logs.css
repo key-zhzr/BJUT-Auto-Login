@@ -1,246 +1,398 @@
 /* ==========================================================================
-   Virtual Logs Viewport, Collapsible Search/Filter Panel & Floating FAB
+   Full-Screen Cardless Logs Viewport, Clearance Boundaries & Scrubber Pill
    ========================================================================== */
 
-#logs.page.active {
+:root[data-theme] #main-content:has(> #logs.page.active) {
+  padding: 0 !important;
+  overflow: hidden !important;
+}
+
+:root[data-theme] #main-content > #logs.page.active {
+  --logs-top-pad: calc(var(--desktop-titlebar-h, 30px) + 1.15rem);
+  --logs-gutter-x: 1.5rem;
+  --logs-pad-top: var(--logs-top-pad);
+  --logs-pad-right: var(--logs-gutter-x);
+  --logs-pad-bottom: 0.55rem;
+  --logs-pad-left: var(--logs-gutter-x);
+  --logs-header-clearance: calc(var(--logs-top-pad) + 3.1rem);
+  --logs-dock-clearance: 24px;
+  position: relative;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: none !important;
   height: 100%;
   max-height: 100%;
   min-height: 0;
+  margin: 0 !important;
+  padding: 0;
   overflow: visible;
 }
 
+:root[data-theme="apple27"] body.is-desktop #main-content > #logs.page.active,
+:root[data-theme="winui"] body.is-desktop #main-content > #logs.page.active {
+  --logs-top-pad: calc(var(--desktop-titlebar-h, 32px) + 1.15rem);
+  --logs-gutter-x: 1.75rem;
+}
+
+:root[data-theme] body:not(.is-desktop) #main-content > #logs.page.active {
+  --logs-top-pad: calc(1rem + var(--safe-top, 0px));
+  --logs-gutter-x: max(1rem, var(--safe-left, 0px));
+  --logs-pad-right: max(1rem, var(--safe-right, 0px));
+  --logs-dock-clearance: calc(5.8rem + var(--safe-bottom, 0px));
+}
+
+@media (max-width: 480px) {
+  :root[data-theme] body:not(.is-desktop) #main-content > #logs.page.active {
+    --logs-gutter-x: max(0.75rem, var(--safe-left, 0px));
+    --logs-pad-right: max(0.75rem, var(--safe-right, 0px));
+  }
+}
+
+:root[data-theme] body.is-android #main-content > #logs:is(.page-slide-leave-left, .page-slide-leave-right) {
+  height: var(--leave-height, 100%);
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0;
+  overflow: visible;
+}
+
+/* Floating Transparent Header with Top-Edge Fade Scrim */
+:root[data-theme] #main-content > #logs > .page-header,
 #logs .page-header {
   flex: 0 0 auto;
-}
-
-/* Collapsible Search & Filter Panel (#log-filters / #log-filters-drawer / .log-filters-panel) */
-#logs .log-filters,
-#logs #log-filters-drawer,
-#logs .log-filters-panel {
-  flex: 0 0 auto;
-  overflow: visible;
-  transition:
-    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin-bottom 180ms ease;
-}
-
-#logs .log-filters[hidden],
-#logs #log-filters-drawer[hidden],
-#logs .log-filters-panel[hidden],
-#logs .log-filters.is-collapsed,
-#logs #log-filters-drawer.is-collapsed,
-#logs .log-filters-panel.is-collapsed,
-#logs #log-search-bar[hidden],
-#logs #log-filter-controls[hidden],
-#logs #log-search-bar.is-collapsed,
-#logs #log-filter-controls.is-collapsed {
-  display: none !important;
-}
-
-#logs #log-search-bar,
-#logs #log-filter-controls {
-  transition:
-    opacity 160ms ease,
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* Scrollport Wrapper + Bounded Flex Container */
-.logs-viewport-wrap {
   position: relative;
+  top: auto;
+  z-index: 3000;
+  margin: 0 !important;
+  padding:
+    var(--logs-pad-top, var(--logs-top-pad, 1.35rem))
+    var(--logs-pad-right, var(--logs-gutter-x, 1.5rem))
+    var(--logs-pad-bottom, 0.55rem)
+    var(--logs-pad-left, var(--logs-gutter-x, 1.5rem));
+  background: transparent;
+}
+
+/* Full-Viewport Scrollport Wrapper & Cardless Container */
+:root[data-theme] #logs .logs-viewport-wrap,
+.logs-viewport-wrap {
+  position: absolute;
+  inset: 0;
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  z-index: 1;
 }
 
+:root[data-theme] #logs .logs-container,
+:root[data-theme] #logs.page.active .logs-container,
+:root[data-theme="apple27"] #logs .logs-container,
+:root[data-theme="apple27"] body:not(.is-desktop) #logs .logs-container,
+:root[data-theme="apple27"] body.is-android #logs .logs-container,
+:root[data-theme="winui"] #logs .logs-container,
 .logs-viewport-wrap > .logs-container,
 #logs .logs-container {
   position: relative;
   flex: 1 1 auto;
-  height: auto;
-  min-height: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0 !important;
   max-height: none;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
+  scrollbar-width: none !important;
+  scrollbar-gutter: auto !important;
 }
 
-@media (max-width: 768px) {
-  #logs.page.active {
-    height: 100%;
-    max-height: 100%;
-    min-height: 0;
-  }
-
-  #logs.page.active .logs-container {
-    min-height: 0;
-  }
+:root[data-theme] #logs .logs-container::-webkit-scrollbar,
+:root[data-theme] body:not(.is-android) #logs .logs-container::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
 }
 
-/* Virtual List Content & Spacers */
+/* Virtual List Content & Clear Top/Bottom Scroll Boundaries */
+:root[data-theme] #logs #logs-content,
 #logs-content {
+  width: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding:
+    var(--logs-header-clearance, 72px)
+    calc(max(var(--logs-gutter-x, 1rem), var(--safe-right, 0px)) + 16px)
+    var(--logs-dock-clearance, 24px)
+    var(--logs-gutter-x, 1rem);
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  min-height: 100%;
   contain: layout style;
 }
 
 #logs-content:empty {
   display: grid;
   place-items: center;
-  min-height: 12rem;
+  min-height: 100%;
 }
 
 .virtual-logs-spacer {
   flex: 0 0 auto;
   width: 100%;
+  min-height: 0;
   margin: 0;
   padding: 0;
   border: 0;
   pointer-events: none;
   contain: strict;
-  -webkit-user-select: none;
-  user-select: none;
 }
 
 #logs-content .log-entry {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 0.42rem 0.1rem;
   box-sizing: border-box;
+  margin: 0;
+  padding: 0.52rem 0.25rem;
+  border-bottom: 1px solid var(--theme-divider, rgba(148, 163, 184, 0.14));
   overflow-wrap: anywhere;
   word-break: break-word;
-  border-bottom: 1px solid color-mix(in srgb, var(--theme-border, rgba(148, 163, 184, 0.18)) 55%, transparent);
+  transition: background-color 110ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  body:not(.is-android) #logs-content .log-entry:hover {
+    background: var(--theme-subtle-bg, rgba(148, 163, 184, 0.08));
+  }
 }
 
 #logs-content .log-entry.log-session-divider {
-  margin: 0;
-  padding: 0.68rem 0.25rem;
-  border-top: 1px solid var(--card-border, var(--theme-border));
-  border-bottom: 1px solid var(--card-border, var(--theme-border));
-  color: var(--text-muted);
+  margin-top: 0.35rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed var(--theme-border-strong, rgba(148, 163, 184, 0.34));
+  border-bottom-color: rgba(var(--accent-rgb, var(--primary-rgb)), 0.28);
 }
 
 /* Preserve full text selection across virtualized rows on desktop & Android */
 #logs-content,
 #logs-content .log-entry,
 #logs-content .log-entry * {
-  -webkit-user-select: text;
-  user-select: text;
+  -webkit-user-select: text !important;
+  user-select: text !important;
 }
 
-/* Override global content-visibility rule on Android so virtualized heights stay exact */
 body.is-android #logs-content {
-  contain: layout style;
+  content-visibility: visible !important;
 }
 
 body.is-android #logs-content .log-entry {
   content-visibility: visible !important;
-  contain-intrinsic-size: none !important;
-  contain: layout style;
+  contain-intrinsic-size: auto !important;
+}
+
+/* Interactive Right-Edge Scrubber + Floating Timestamp Tooltip */
+.logs-scrubber-track {
+  position: absolute;
+  top: calc(var(--logs-header-clearance, 72px) + 4px);
+  bottom: calc(var(--logs-dock-clearance, 24px) + 4px);
+  right: max(3px, var(--safe-right, 0px));
+  width: 24px;
+  z-index: 25;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: ns-resize;
+  pointer-events: auto;
+}
+
+.logs-scrubber-track[hidden] {
+  display: none !important;
+}
+
+.logs-scrubber-thumb {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  width: 5px;
+  min-height: 36px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.42);
+  opacity: 0.56;
+  transform: translate3d(0, 0, 0);
+  transform-origin: center right;
+  transition:
+    width 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease,
+    background-color 140ms ease;
+  will-change: transform, height;
+  pointer-events: none;
+}
+
+:root[data-color-scheme="light"] .logs-scrubber-thumb {
+  background: rgba(51, 65, 85, 0.34);
+}
+
+.logs-scrubber-track.is-scrolling .logs-scrubber-thumb,
+.logs-scrubber-track:hover .logs-scrubber-thumb {
+  opacity: 0.88;
+}
+
+.logs-scrubber-track.is-dragging .logs-scrubber-thumb {
+  width: 8px;
+  opacity: 1;
+  background: var(--accent-color, var(--primary-color));
+}
+
+.logs-scrubber-tooltip {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 4px);
+  padding: 0.34rem 0.78rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(34, 37, 44, 0.92);
+  color: rgba(248, 250, 252, 0.96);
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 10px 26px rgba(0, 0, 0, 0.34);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+  opacity: 0;
+  transform: translate3d(6px, -50%, 0) scale(0.92);
+  transition:
+    opacity 140ms ease,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+.logs-scrubber-tooltip.is-visible {
+  opacity: 1;
+  transform: translate3d(0, -50%, 0) scale(1);
+}
+
+.logs-scrubber-tooltip[hidden] {
+  display: none !important;
+}
+
+:root[data-color-scheme="light"] .logs-scrubber-tooltip {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: var(--theme-text, #0f172a);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 10px 26px rgba(15, 23, 42, 0.16);
+}
+
+/* Apple27 Scrubber & Pill */
+:root[data-theme="apple27"] .logs-scrubber-thumb {
+  background: var(--apple-label-tertiary, rgba(142, 142, 147, 0.56));
+}
+
+:root[data-theme="apple27"] .logs-scrubber-tooltip {
+  background: var(--apple-elevated, rgba(36, 36, 40, 0.88));
+  border-color: var(--apple-separator);
+  color: var(--apple-label);
+  box-shadow: var(--apple-menu-shadow);
+  -webkit-backdrop-filter: blur(var(--apple-menu-blur, 28px)) saturate(var(--apple-glass-saturation, 1.42));
+  backdrop-filter: blur(var(--apple-menu-blur, 28px)) saturate(var(--apple-glass-saturation, 1.42));
+}
+
+/* WinUI Scrubber & Pill */
+:root[data-theme="winui"] .logs-scrubber-thumb {
+  width: 4px;
+}
+
+:root[data-theme="winui"] .logs-scrubber-track.is-dragging .logs-scrubber-thumb {
+  width: 7px;
+}
+
+:root[data-theme="winui"] .logs-scrubber-tooltip {
+  background: var(--win-flyout-solid, var(--theme-raised-bg));
+  border-color: var(--theme-border-strong);
+  color: var(--theme-text);
 }
 
 /* Floating Scroll-to-Bottom Capsule (#btn-scroll-logs) */
 .logs-viewport-wrap > #btn-scroll-logs,
 #btn-scroll-logs.logs-scroll-fab {
   position: absolute;
-  right: 1.05rem;
-  bottom: 1rem;
-  z-index: 25;
-}
-
-.logs-container > #btn-scroll-logs {
-  position: sticky;
-  bottom: 0.9rem;
-  align-self: flex-end;
-  margin-top: -2.65rem;
-  margin-left: auto;
-  z-index: 25;
-}
-
-#btn-scroll-logs {
+  right: calc(max(var(--logs-gutter-x, 1rem), var(--safe-right, 0px)) + 20px);
+  bottom: calc(var(--logs-dock-clearance, 24px) + 10px);
+  z-index: 20;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 0.42rem;
-  height: 36px;
   min-height: 36px;
-  padding: 0 0.92rem;
+  height: 36px;
+  padding: 0 0.9rem;
   margin: 0;
   border-radius: 999px;
-  border: 1px solid var(--theme-border-strong, rgba(148, 163, 184, 0.28));
-  background: var(--theme-raised-bg, rgba(26, 31, 54, 0.96));
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(24, 28, 46, 0.84);
   color: var(--theme-text, var(--text-main));
-  font-family: inherit;
-  font-size: 0.8rem;
-  font-weight: 560;
+  font-size: 0.82rem;
+  font-weight: 600;
   line-height: 1;
   white-space: nowrap;
-  cursor: pointer;
   box-shadow:
-    0 8px 22px rgba(0, 0, 0, 0.26),
+    0 10px 26px rgba(0, 0, 0, 0.34),
     inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  -webkit-backdrop-filter: blur(14px) saturate(1.25);
-  backdrop-filter: blur(14px) saturate(1.25);
-  opacity: 0;
-  visibility: hidden;
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+  cursor: pointer;
   pointer-events: none;
-  transform: translate3d(0, 10px, 0) scale(0.94);
+  opacity: 0;
+  transform: translate3d(0, 10px, 0) scale(0.95);
   transition:
-    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    visibility 0s linear 180ms,
-    background-color 150ms ease,
-    border-color 150ms ease,
-    box-shadow 150ms ease;
-  -webkit-user-select: none;
-  user-select: none;
+    opacity 170ms ease,
+    transform 210ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
 }
 
-#btn-scroll-logs * {
-  -webkit-user-select: none;
-  user-select: none;
-}
-
-#btn-scroll-logs svg {
-  width: 15px;
-  height: 15px;
-  flex: 0 0 auto;
-  color: var(--accent-color, var(--primary-color));
-}
-
-#btn-scroll-logs.is-visible {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: translate3d(0, 0, 0) scale(1);
-  transition:
-    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    visibility 0s linear 0s,
-    background-color 150ms ease,
-    border-color 150ms ease,
-    box-shadow 150ms ease;
-}
-
-#btn-scroll-logs[hidden] {
+.logs-viewport-wrap > #btn-scroll-logs[hidden],
+#btn-scroll-logs.logs-scroll-fab[hidden] {
   display: none !important;
 }
 
+.logs-viewport-wrap > #btn-scroll-logs.is-visible,
+#btn-scroll-logs.logs-scroll-fab.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  pointer-events: auto;
+}
+
+.logs-viewport-wrap > #btn-scroll-logs svg,
+#btn-scroll-logs.logs-scroll-fab svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
 @media (hover: hover) and (pointer: fine) {
-  body:not(.is-android) #btn-scroll-logs:hover {
-    border-color: color-mix(in srgb, var(--accent-color, var(--primary-color)) 52%, var(--theme-border-strong));
-    background: color-mix(in srgb, var(--theme-raised-bg) 88%, var(--accent-color, var(--primary-color)) 12%);
-    transform: translate3d(0, -1px, 0) scale(1);
+  body:not(.is-android) #btn-scroll-logs.logs-scroll-fab:hover {
+    transform: translate3d(0, -1px, 0) scale(1.015);
+    border-color: rgba(var(--accent-rgb, var(--primary-rgb)), 0.55);
   }
 }
 
-#btn-scroll-logs:active {
+#btn-scroll-logs.logs-scroll-fab:active {
   transform: translate3d(0, 0, 0) scale(0.97);
 }
 
@@ -303,7 +455,7 @@ body.is-android #logs-content .log-entry {
     0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
-/* Android Touch Ergonomics & Mobile Clearance */
+/* Android Touch Ergonomics */
 body.is-android #btn-scroll-logs {
   min-height: 40px;
   height: 40px;
@@ -312,18 +464,12 @@ body.is-android #btn-scroll-logs {
   backdrop-filter: blur(6px);
 }
 
-@media (max-width: 768px) {
-  .logs-viewport-wrap > #btn-scroll-logs,
-  #btn-scroll-logs.logs-scroll-fab {
-    right: 0.85rem;
-    bottom: 0.85rem;
-  }
-}
-
 @media (prefers-reduced-transparency: reduce) {
   #btn-scroll-logs,
   :root[data-theme="apple27"] #btn-scroll-logs,
-  :root[data-theme="winui"] #btn-scroll-logs {
+  :root[data-theme="winui"] #btn-scroll-logs,
+  .logs-scrubber-tooltip,
+  :root[data-theme="apple27"] .logs-scrubber-tooltip {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
     background: var(--theme-card-solid) !important;
@@ -332,9 +478,8 @@ body.is-android #btn-scroll-logs {
 
 @media (prefers-reduced-motion: reduce) {
   #btn-scroll-logs,
-  #logs .log-filters,
-  #logs #log-filters-drawer,
-  #logs .log-filters-panel {
+  .logs-scrubber-thumb,
+  .logs-scrubber-tooltip {
     transition: none !important;
   }
 }

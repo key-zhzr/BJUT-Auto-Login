@@ -56,13 +56,15 @@ export class RouterWorkbench {
     login: (uplink: string, account?: string) => Promise<void>;
     log: (message: string) => void;
     confirm: (message:string,title:string,label:string)=>Promise<boolean>;
+    onLogsAvailabilityChange?: (available: boolean) => void;
+    onRouterLogsUpdated?: (text: string, errorMessage?: string) => void;
   }) {
     for (const id of ['btn-router-discover','btn-router-settings-discover']) byId(id).addEventListener('click', () => { void this.discover(); });
     byId('btn-router-auto-connect').addEventListener('click', () => options.connect(this.candidates[0]?.address));
     byId('btn-router-manual-connect').addEventListener('click', () => options.connect());
     byId('btn-billing-source-router').addEventListener('click', () => this.selectBillingSource(true));
     byId('btn-billing-source-local').addEventListener('click', () => this.selectBillingSource(false));
-    byId('btn-router-logs-refresh').addEventListener('click', () => { void this.refreshLogs(); });
+    document.getElementById('btn-router-logs-refresh')?.addEventListener('click', () => { void this.refreshLogs(); });
     this.admin = new RouterAdmin({request:<T>(name:string,args?:Record<string,unknown>)=>this.request<T>(name,args),refresh:options.refresh,confirm:options.confirm,log:options.log});
     this.billingCenter = new RouterBillingCenter(
       <T>(name:string,args?:Record<string,unknown>)=>this.request<T>(name,args),
@@ -146,7 +148,8 @@ export class RouterWorkbench {
     }
     if(reconnect)this.admin.resume();
     this.syncDashboardVisibility();
-    for (const id of ['router-accounts-panel','router-logs-panel','router-billing-source','dashboard-local-label','router-local-accounts-title']) setVisible(byId(id), true);
+    for (const id of ['router-accounts-panel','router-billing-source','dashboard-local-label','router-local-accounts-title']) setVisible(byId(id), true);
+    this.options.onLogsAvailabilityChange?.(true);
     byId('btn-router-auto-connect').hidden = true;
     byId('btn-router-discover').hidden = true;
     byId('router-discovery-message').textContent = new URL(data.managementUrl).host;
@@ -174,7 +177,9 @@ export class RouterWorkbench {
     this.accountsStamp = ''; this.admin.disconnect(); this.logSnapshot = '';
     this.portAccounts.forEach(select=>select.close());this.portAccounts.clear();
     this.ports.clear(); this.samples.clear(); byId('router-uplink-status').replaceChildren();
-    for (const id of ['router-accounts-panel','router-logs-panel','router-billing-source','router-settings-form','dashboard-local-label','router-local-accounts-title']) setVisible(byId(id), false);
+    for (const id of ['router-accounts-panel','router-billing-source','router-settings-form','dashboard-local-label','router-local-accounts-title']) setVisible(byId(id), false);
+    this.options.onLogsAvailabilityChange?.(false);
+    this.options.onRouterLogsUpdated?.('');
     this.selectBillingSource(false);
     byId('btn-router-auto-connect').hidden = false; byId('btn-router-discover').hidden = false;
     byId('router-settings-connection').textContent = '已断开，可重新查找或手动连接。';
@@ -337,12 +342,20 @@ export class RouterWorkbench {
 
   async refreshLogs(): Promise<void> {
     if (!this.snapshot || this.logsBusy) return;
-    if (!this.supports('logs')) {byId('router-logs-content').textContent='请更新路由端后查看日志。';return;}
+    if (!this.supports('logs')) {
+      this.options.onRouterLogsUpdated?.('', '请更新路由端后查看日志。');
+      return;
+    }
     const generation=this.generation;this.lastLogsPoll=Date.now();this.logsBusy=true;
     try {
       const response=await this.request<{text:string}>('logs');
-      if (generation===this.generation && this.snapshot) {this.logSnapshot=response.text || '';byId('router-logs-content').textContent=this.logSnapshot || '暂无路由器日志。';}
-    } catch(error) {if (generation===this.generation) byId('router-logs-content').textContent=String(error);}
+      if (generation===this.generation && this.snapshot) {
+        this.logSnapshot=response.text || '';
+        this.options.onRouterLogsUpdated?.(this.logSnapshot);
+      }
+    } catch(error) {
+      if (generation===this.generation) this.options.onRouterLogsUpdated?.('', String(error));
+    }
     finally {this.logsBusy=false;}
   }
   logText(): string {return this.logSnapshot;}

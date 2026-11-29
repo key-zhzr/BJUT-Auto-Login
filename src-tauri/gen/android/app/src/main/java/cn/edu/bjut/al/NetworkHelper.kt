@@ -261,10 +261,51 @@ class NetworkHelper {
         @JvmStatic
         fun setSecureConfig(context: Context, value: String): Boolean {
             return try {
-                writeSecureConfigV2(context, value)
+                val saved = writeSecureConfigV2(context, value)
+                if (saved) {
+                    observedAuthStack = authStackFromConfig(value)
+                    val level = runCatching { JSONObject(value).optString("log_level", "info") }.getOrDefault("info")
+                    context.applicationContext.getSharedPreferences("service_state", Context.MODE_PRIVATE)
+                        .edit().putString("log_level", level).apply()
+                }
+                saved
             } catch (error: Exception) {
                 false
             }
+        }
+
+        @Volatile private var observedAuthStack: String? = null
+
+        private fun authStackFromConfig(value: String): String =
+            runCatching { JSONObject(value).optString("auth_stack", "auto") }.getOrDefault("auto")
+
+        internal fun networkChangeSnapshot(context: Context, manager: ConnectivityManager): ObservedNetwork {
+            val authStack = observedAuthStack ?: authStackFromConfig(getSecureConfig(context))
+                .also { observedAuthStack = it }
+            val active = manager.activeNetwork
+            val physical = selectPhysicalSnapshot(manager, active, authStack).first
+            fun link(network: Network, props: LinkProperties?, caps: NetworkCapabilities?): ObservedLink {
+                val addresses = props?.linkAddresses.orEmpty().mapNotNull { entry ->
+                    val address = entry.address
+                    if (address.isAnyLocalAddress || address.isLoopbackAddress ||
+                        address.isLinkLocalAddress || address.isMulticastAddress ||
+                        (address is java.net.Inet6Address && !ipv6Ready(entry))) null
+                    else "${address.hostAddress?.substringBefore('%')}/${entry.prefixLength}"
+                }.distinct().sorted()
+                val routes = props?.routes.orEmpty().map { route ->
+                    "${route.destination}|${route.gateway?.hostAddress.orEmpty()}|${route.`interface`.orEmpty()}"
+                }.distinct().sorted()
+                return ObservedLink(network.networkHandle, props?.interfaceName.orEmpty(), addresses, routes,
+                    props?.dnsServers.orEmpty().mapNotNull { it.hostAddress }.distinct().sorted(),
+                    caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
+                    caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) == true)
+            }
+            val selected = physical?.let { link(it.network, it.linkProperties, it.capabilities) }
+            val system = active?.let {
+                if (physical?.network == it) selected
+                else link(it, manager.getLinkProperties(it), manager.getNetworkCapabilities(it))
+            }
+            return ObservedNetwork(system, selected)
         }
 
         private fun usableIpv4(linkProperties: LinkProperties?): String = linkProperties

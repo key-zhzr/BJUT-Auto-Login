@@ -6,42 +6,69 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
+      macos:
+        description: 构建 macOS（Apple Silicon 和 Intel）
+        type: boolean
+        default: true
+      windows:
+        description: 构建 Windows（x64、ARM64 和离线安装器）
+        type: boolean
+        default: true
+      linux:
+        description: 构建 Linux（x64）
+        type: boolean
+        default: true
+      android:
+        description: 构建 Android（ARM64 和 x86_64）
+        type: boolean
+        default: true
+      channel:
+        description: GitHub Release 草稿类型
+        type: choice
+        options: [prerelease, stable]
+        default: prerelease
       build_only:
         description: 仅生成 GitHub Actions 安装包
         type: boolean
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-time:
+  prepare:
     runs-on: ubuntu-latest
     outputs:
-      timestamp: ${{ steps.clock.outputs.timestamp }}
+      timestamp: ${{ steps.plan.outputs.timestamp }}
+      version: ${{ steps.plan.outputs.version }}
+      asset_version: ${{ steps.plan.outputs.asset_version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      commit: ${{ steps.plan.outputs.commit }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      publish: ${{ steps.plan.outputs.publish }}
+      platforms: ${{ steps.plan.outputs.platforms }}
+      desktop_matrix: ${{ steps.plan.outputs.desktop_matrix }}
+      desktop: ${{ steps.plan.outputs.desktop }}
+      android: ${{ steps.plan.outputs.android }}
     steps:
-      - name: Record UTC build timestamp for all packages
-        id: clock
-        run: echo "timestamp=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+      - name: Validate selections and prepare release
+        id: plan
+        env:
+          BUILD_MACOS: ${{ inputs.macos }}
+          BUILD_WINDOWS: ${{ inputs.windows }}
+          BUILD_LINUX: ${{ inputs.linux }}
+          BUILD_ANDROID: ${{ inputs.android }}
+          CHANNEL: ${{ inputs.channel }}
+          BUILD_ONLY: ${{ inputs.build_only }}
+        run: python3 .github/scripts/app-release.py plan
 
   build-desktop:
-    needs: build-time
+    needs: prepare
+    if: needs.prepare.outputs.desktop == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: 'macos-latest'
-            args: '--target aarch64-apple-darwin'
-          - platform: 'macos-latest'
-            args: '--target x86_64-apple-darwin'
-          - platform: 'ubuntu-22.04'
-            args: ''
-          - platform: 'windows-latest'
-            args: '--target x86_64-pc-windows-msvc'
-          - platform: 'windows-latest'
-            args: '--target aarch64-pc-windows-msvc'
-          - platform: 'windows-latest'
-            args: '--target x86_64-pc-windows-msvc -c tauri.offline.conf.json'
+      matrix: ${{ fromJSON(needs.prepare.outputs.desktop_matrix) }}
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 50
     steps:
@@ -72,19 +99,9 @@ jobs:
       - name: Install NPM dependencies
         run: npm ci
 
-      - name: Get version
-        id: get_version
-        shell: bash
-        run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
-
-      - name: Verify tag matches package version
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        run: test "${GITHUB_REF_NAME}" = "v${{ steps.get_version.outputs.version }}"
-
       - name: Build Tauri App
         env:
-          BJUT_BUILD_TIMESTAMP: ${{ needs.build-time.outputs.timestamp }}
+          BJUT_BUILD_TIMESTAMP: ${{ needs.prepare.outputs.timestamp }}
           APPLE_SIGNING_IDENTITY: "-"
           # Tauri otherwise passes create-dmg --skip-jenkins whenever CI=true,
           # which copies the background but deliberately omits Finder layout
@@ -112,7 +129,7 @@ jobs:
         env:
           MATRIX_PLATFORM: ${{ matrix.platform }}
           MATRIX_ARGS: ${{ matrix.args }}
-          VERSION: ${{ steps.get_version.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.asset_version }}
         run: |
           import os
           import shutil
@@ -198,7 +215,8 @@ jobs:
           if-no-files-found: error
 
   build-android-arm64:
-    needs: build-time
+    needs: prepare
+    if: needs.prepare.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -239,7 +257,7 @@ jobs:
 
       - name: Build Tauri Android App
         env:
-          BJUT_BUILD_TIMESTAMP: ${{ needs.build-time.outputs.timestamp }}
+          BJUT_BUILD_TIMESTAMP: ${{ needs.prepare.outputs.timestamp }}
           NDK_HOME: /usr/local/lib/android/sdk/ndk/27.0.12077973
           CC_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
           AR_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
@@ -274,14 +292,10 @@ jobs:
             "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$output"
           done
 
-      - name: Get version
-        id: package-version
-        run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
-
       - name: Rename and Prepare Android Assets
         shell: python
         env:
-          VERSION: ${{ steps.package-version.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.asset_version }}
         run: |
           import os
           import shutil
@@ -312,7 +326,8 @@ jobs:
           if-no-files-found: error
 
   build-android-x86_64:
-    needs: build-time
+    needs: prepare
+    if: needs.prepare.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -353,7 +368,7 @@ jobs:
 
       - name: Build Tauri Android App
         env:
-          BJUT_BUILD_TIMESTAMP: ${{ needs.build-time.outputs.timestamp }}
+          BJUT_BUILD_TIMESTAMP: ${{ needs.prepare.outputs.timestamp }}
           NDK_HOME: /usr/local/lib/android/sdk/ndk/27.0.12077973
           CC_x86_64_linux_android: /usr/local/lib/android/sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android24-clang
           AR_x86_64_linux_android: /usr/local/lib/android/sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
@@ -388,14 +403,10 @@ jobs:
             "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$output"
           done
 
-      - name: Get version
-        id: package-version
-        run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
-
       - name: Rename and Prepare Android Assets
         shell: python
         env:
-          VERSION: ${{ steps.package-version.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.asset_version }}
         run: |
           import os
           import shutil
@@ -426,112 +437,43 @@ jobs:
           if-no-files-found: error
 
   publish-release:
-    needs: [build-time, build-desktop, build-android-arm64, build-android-x86_64]
+    needs: [prepare, build-desktop, build-android-arm64, build-android-x86_64]
+    if: >-
+      ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.publish == 'true'
+          && (needs.prepare.outputs.desktop != 'true' || needs.build-desktop.result == 'success')
+          && (needs.prepare.outputs.android != 'true' || (needs.build-android-arm64.result == 'success'
+          && needs.build-android-x86_64.result == 'success')) }}
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
-      - name: Get version
-        id: get_version
-        shell: bash
-        run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
-
-      - name: Download all artifacts
+      - name: Download selected artifacts
         uses: actions/download-artifact@v8
         with:
           path: all-release-artifacts
 
-      - name: Flatten folder structure
-        shell: python
-        run: |
-          import os
-          import shutil
-
-          src_dir = "all-release-artifacts"
-          dest_dir = "release-files"
-          os.makedirs(dest_dir, exist_ok=True)
-
-          print("Flattening files from {} to {}...".format(src_dir, dest_dir))
-          file_count = 0
-          for root, dirs, files in os.walk(src_dir):
-              for file in files:
-                  src_path = os.path.join(root, file)
-                  dest_path = os.path.join(dest_dir, file)
-                  print("Copying {} -> {}".format(src_path, dest_path))
-                  shutil.copy2(src_path, dest_path)
-                  file_count += 1
-
-          print("Successfully flattened {} files.".format(file_count))
-          if file_count == 0:
-              raise Exception("No release files were found to upload!")
-
-      - name: Generate signed updater manifest
-        shell: python
+      - name: Validate assets and generate updater manifest
         env:
-          VERSION: ${{ steps.get_version.outputs.version }}
-          REPOSITORY: ${{ github.repository }}
-          BJUT_BUILD_TIMESTAMP: ${{ needs.build-time.outputs.timestamp }}
-        run: |
-          import json
-          import os
-          from datetime import datetime, timezone
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TARGET_COMMIT: ${{ needs.prepare.outputs.commit }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          PLATFORMS: ${{ needs.prepare.outputs.platforms }}
+          BJUT_BUILD_TIMESTAMP: ${{ needs.prepare.outputs.timestamp }}
+        run: python3 .github/scripts/app-release.py assemble
 
-          version = os.environ["VERSION"]
-          repository = os.environ["REPOSITORY"]
-          base = "https://github.com/{}/releases/download/v{}".format(repository, version)
-          release_dir = "release-files"
-          targets = {
-              "darwin-aarch64": "BJUT-Auto-Login_{}_macOS_arm64.tar.gz".format(version),
-              "darwin-x86_64": "BJUT-Auto-Login_{}_macOS_x64.tar.gz".format(version),
-              "windows-aarch64": "BJUT-Auto-Login_{}_Windows_arm64.exe".format(version),
-              "windows-x86_64": "BJUT-Auto-Login_{}_Windows_x64.exe".format(version),
-              "linux-x86_64": "BJUT-Auto-Login_{}_Linux_x64.AppImage".format(version),
-          }
-          platforms = {}
-          for target, filename in targets.items():
-              artifact = os.path.join(release_dir, filename)
-              signature = artifact + ".sig"
-              if not os.path.isfile(artifact) or not os.path.isfile(signature):
-                  raise SystemExit("Missing updater artifact or signature for {}: {}".format(target, filename))
-              with open(signature, "r", encoding="utf-8") as handle:
-                  signature_text = handle.read().strip()
-              platforms[target] = {
-                  "url": "{}/{}".format(base, filename),
-                  "signature": signature_text,
-                  "size": os.path.getsize(artifact),
-              }
-          manifest = {
-              "version": version,
-              "build_timestamp": int(os.environ["BJUT_BUILD_TIMESTAMP"]),
-              "notes": "完整更新说明请查看本 GitHub Release。",
-              "pub_date": datetime.now(timezone.utc).isoformat(),
-              "platforms": platforms,
-              "assets": [
-                  {"name": filename, "browser_download_url": "{}/{}".format(base, filename),
-                   "size": os.path.getsize(os.path.join(release_dir, filename))}
-                  for filename in sorted(os.listdir(release_dir))
-                  if filename.endswith((".exe", ".dmg", ".AppImage", ".deb", ".apk", ".tar.gz"))
-              ],
-          }
-          with open(os.path.join(release_dir, "latest.json"), "w", encoding="utf-8") as handle:
-              json.dump(manifest, handle, ensure_ascii=False, indent=2)
-
-      - name: Upload to GitHub Release
-        if: github.event_name != 'workflow_dispatch' || !inputs.build_only
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: v${{ steps.get_version.outputs.version }}
-          name: 'BJUT-Auto-Login v${{ steps.get_version.outputs.version }}'
-          draft: true
-          prerelease: ${{ contains(steps.get_version.outputs.version, '-') }}
-          files: release-files/*
+      - name: Create GitHub Release draft
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TARGET_COMMIT: ${{ needs.prepare.outputs.commit }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          flags=(--draft --generate-notes --target "$TARGET_COMMIT" --title "BJUT-Auto-Login $TAG")
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$TAG" "${flags[@]}" release-files/*

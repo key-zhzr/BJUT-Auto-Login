@@ -178,6 +178,8 @@ export interface GitHubRelease {
 export interface OfficialUpdateManifest {
   assets?: GitHubReleaseAsset[];
   version: string;
+  release_tag?: string;
+  prerelease?: boolean;
   notes?: string;
   pub_date?: string;
   build_timestamp?: number;
@@ -326,7 +328,8 @@ export interface AppLogEntry {
   time: string;
   module: string;
   message: string;
-  type: 'info' | 'error' | 'success' | 'debug';
+  type: import('./log-level').LogLevel;
+  outcome?: 'success';
 }
 
 export interface CountdownPayload {
@@ -445,6 +448,7 @@ export interface BillingServiceState {
   packageScheduled: boolean;
   scheduledPackageId?: string | null;
   scheduledPackage?: string | null;
+  renewalMonthlyFeeTenThousandths?: number | null;
   consumeLimit?: string | null;
   currentCycleSpend?: string | null;
   balance?: string | null;

@@ -4,7 +4,7 @@ import type {
   OfficialUpdateManifest,
   UpdateTarget,
 } from './models.ts';
-import { buildExpectedUpdateAssetName, compareVersions, isBuildTimestamp } from './update-utils.ts';
+import { buildExpectedUpdateAssetName, compareVersions, isBuildTimestamp, selectUpdateAsset } from './update-utils.ts';
 
 const RELEASES_API = 'https://api.github.com/repos/key-zhzr/BJUT-Auto-Login/releases';
 const RELEASES_CACHE_KEY = 'bjut_github_releases_cache_v1';
@@ -144,31 +144,50 @@ function normalizeManifestVersion(version: string): string {
   return normalized;
 }
 
+const RELEASE_ROOT = 'https://github.com/key-zhzr/BJUT-Auto-Login/releases';
+const PREVIEW_BUILD_SUFFIX = /[-.]pre\.[1-9]\d*\.[1-9]\d*$/;
+
+export function officialReleaseManifestUrl(tag?: string): string {
+  return tag ? `${RELEASE_ROOT}/download/v${encodeURIComponent(normalizeManifestVersion(tag))}/latest.json`
+    : `${RELEASE_ROOT}/latest/download/latest.json`;
+}
+
+function manifestReleaseIdentity(manifest: OfficialUpdateManifest) {
+  const version = normalizeManifestVersion(manifest.version);
+  const tagVersion = normalizeManifestVersion(manifest.release_tag ?? version);
+  const prerelease = manifest.prerelease ?? version.includes('-');
+  if (tagVersion !== version && (!prerelease
+    || !PREVIEW_BUILD_SUFFIX.test(tagVersion) || tagVersion.replace(PREVIEW_BUILD_SUFFIX, '') !== version)) {
+    throw new Error('官方更新清单的 App 版本与发布标签不一致');
+  }
+  return { version, tagName: `v${tagVersion}`, prerelease };
+}
+
 export function releaseFromOfficialManifest(
   manifest: OfficialUpdateManifest,
   target: UpdateTarget,
 ): GitHubRelease {
-  const version = normalizeManifestVersion(manifest.version);
-  const tagName = `v${version}`;
-  const assetName = buildExpectedUpdateAssetName(version, target);
+  const { tagName, prerelease } = manifestReleaseIdentity(manifest);
+  const assetName = buildExpectedUpdateAssetName(tagName, target);
   if (!assetName) throw new Error('当前平台没有可用的完整安装包格式');
-  const releaseBase = `https://github.com/key-zhzr/BJUT-Auto-Login/releases/download/${encodeURIComponent(tagName)}`;
+  const releaseBase = `${RELEASE_ROOT}/download/${encodeURIComponent(tagName)}`;
+  const downloadUrl = `${releaseBase}/${encodeURIComponent(assetName)}`;
   const publishedAsset = manifest.assets?.find(item => item.name === assetName
-    && item.browser_download_url === `${releaseBase}/${encodeURIComponent(assetName)}`
+    && item.browser_download_url === downloadUrl
     && Number.isSafeInteger(item.size) && item.size > 0);
   return {
     tag_name: tagName,
     name: `BJUT-Auto-Login ${tagName}`,
     body: manifest.notes || 'GitHub API 暂不可用，已通过官方签名更新清单完成版本检查。',
-    html_url: `https://github.com/key-zhzr/BJUT-Auto-Login/releases/tag/${encodeURIComponent(tagName)}`,
-    prerelease: version.includes('-'),
+    html_url: `${RELEASE_ROOT}/tag/${encodeURIComponent(tagName)}`,
+    prerelease,
     draft: false,
     assets: [
-      {
+      ...(publishedAsset ? [publishedAsset] : !manifest.release_tag && !manifest.assets ? [{
         name: assetName,
-        browser_download_url: `${releaseBase}/${encodeURIComponent(assetName)}`,
-        size: publishedAsset?.size ?? 0,
-      },
+        browser_download_url: downloadUrl,
+        size: 0,
+      }] : []),
       {
         name: 'latest.json',
         browser_download_url: `${releaseBase}/latest.json`,
@@ -184,29 +203,91 @@ export async function getReleaseUpdate(
   readManifest: (url: string) => Promise<OfficialUpdateManifest>,
   manifest?: OfficialUpdateManifest,
 ): Promise<{ sameVersion: boolean; buildTimestamp?: number } | null> {
-  const order = compareVersions(target.currentVersion, release.tag_name);
-  if (order === null || order > 0) return null;
-
-  const sameVersion = order === 0;
+  const tagOrder = compareVersions(target.currentVersion, release.tag_name);
+  if (tagOrder === null) return null;
   const installed = target.currentBuildTimestamp;
-  if (sameVersion) {
-    if (!isBuildTimestamp(installed)) return null;
-    if (!manifest) {
-      const manifestAsset = release.assets.find(asset => asset.name === 'latest.json');
-      if (!manifestAsset) return null;
-      // Always read the current manifest, even if the GitHub release list
-      // came from cache. A rebuilt release keeps the same asset URL.
-      manifest = await readManifest(manifestAsset.browser_download_url);
+  const separateBuild = release.prerelease && PREVIEW_BUILD_SUFFIX.test(release.tag_name);
+  if (!manifest && (separateBuild || (tagOrder === 0 && isBuildTimestamp(installed)))) {
+    const manifestAsset = release.assets.find(asset => asset.name === 'latest.json');
+    if (!manifestAsset) return null;
+    // Read the current manifest even when the release catalogue was cached.
+    manifest = await readManifest(manifestAsset.browser_download_url);
+  }
+
+  let version = release.tag_name;
+  if (manifest) {
+    const identity = manifestReleaseIdentity(manifest);
+    if (identity.tagName !== `v${normalizeManifestVersion(release.tag_name)}`
+      || (manifest.release_tag && identity.prerelease !== release.prerelease)) {
+      throw new Error('官方更新清单的版本与发布标签不一致');
+    }
+    version = identity.version;
+    if (manifest.release_tag && !selectUpdateAsset(releaseFromOfficialManifest(manifest, target).assets, target)) {
+      return null;
     }
   }
-
-  if (manifest && normalizeManifestVersion(manifest.version) !== normalizeManifestVersion(release.tag_name)) {
-    throw new Error('官方更新清单的版本与发布标签不一致');
-  }
+  const order = compareVersions(target.currentVersion, version);
+  if (order === null || order > 0) return null;
+  const sameVersion = order === 0;
   const timestamp = manifest?.build_timestamp;
   const buildTimestamp = isBuildTimestamp(timestamp) ? timestamp : undefined;
   if (sameVersion && !(isBuildTimestamp(installed) && buildTimestamp !== undefined && buildTimestamp > installed)) {
     return null;
   }
   return { sameVersion, buildTimestamp };
+}
+
+export async function selectCompatibleUpdate(
+  releases: readonly GitHubRelease[],
+  target: UpdateTarget,
+  includePrereleases: boolean,
+  readManifest: (url: string) => Promise<OfficialUpdateManifest>,
+) {
+  let firstFailure: unknown;
+  for (const release of releases) {
+    if (release.draft || (!includePrereleases && release.prerelease)) continue;
+    const asset = selectUpdateAsset(release.assets, target);
+    if (!asset) continue;
+    try {
+      const update = await getReleaseUpdate(release, target, readManifest);
+      if (update) return { release, asset, update };
+    } catch (error) {
+      firstFailure ??= error;
+    }
+  }
+  if (firstFailure !== undefined) throw firstFailure;
+  return null;
+}
+
+export async function selectOfficialUpdate(
+  tags: readonly string[],
+  target: UpdateTarget,
+  includePrereleases: boolean,
+  readManifest: (url: string) => Promise<OfficialUpdateManifest>,
+) {
+  const candidates = [...new Set(tags)].slice(0, 10).map(tag => ({ tag, url: officialReleaseManifestUrl(tag) }));
+  const urls = [...candidates, { tag: '', url: officialReleaseManifestUrl() }];
+  let readAny = false;
+  let firstFailure: unknown;
+  for (let index = 0; index < urls.length; index += 3) {
+    const batch = await Promise.allSettled(urls.slice(index, index + 3).map(async candidate => {
+      const manifest = await readManifest(candidate.url);
+      const release = releaseFromOfficialManifest(manifest, target);
+      if (candidate.tag && release.tag_name !== candidate.tag) {
+        throw new Error('官方更新清单的版本与发布标签不一致');
+      }
+      readAny = true;
+      if (!includePrereleases && release.prerelease) return null;
+      const asset = selectUpdateAsset(release.assets, target);
+      if (!asset) return null;
+      const update = await getReleaseUpdate(release, target, readManifest, manifest);
+      return update ? { release, asset, update } : null;
+    }));
+    for (const result of batch) {
+      if (result.status === 'fulfilled' && result.value) return result.value;
+      if (result.status === 'rejected') firstFailure ??= result.reason;
+    }
+  }
+  if (!readAny && firstFailure !== undefined) throw firstFailure;
+  return null;
 }

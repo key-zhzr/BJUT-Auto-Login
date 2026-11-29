@@ -42,6 +42,7 @@ class MainActivity : TauriActivity() {
   @Volatile private var lastInsetBottomDp = 0f
   @Volatile private var lastInsetLeftDp = 0f
   @Volatile private var lastInsetSignature = ""
+  @Volatile private var lastKeyboardState = ""
   @Volatile private var allowWebViewLongPress = false
 
   private fun isSystemNightMode(config: Configuration = resources.configuration): Boolean {
@@ -102,6 +103,35 @@ class MainActivity : TauriActivity() {
       lastInsetSignature = signature
       webView.post {
         webView.evaluateJavascript("window.__nativeSafeAreaInsets?.($signature)", null)
+      }
+    }
+  }
+
+  private fun pushKeyboardState(webView: WebView, insets: WindowInsetsCompat) {
+    val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
+    val frame = android.graphics.Rect()
+    webView.getWindowVisibleDisplayFrame(frame)
+    val position = IntArray(2)
+    webView.getLocationOnScreen(position)
+    val windowBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      windowManager.currentWindowMetrics.bounds.bottom
+    } else {
+      val size = android.graphics.Point()
+      @Suppress("DEPRECATION")
+      windowManager.defaultDisplay.getRealSize(size)
+      size.y
+    }
+    val bottom = if (visible) minOf(frame.bottom, windowBottom - insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
+      else frame.bottom
+    val available = (bottom - position[1]).coerceIn(0, webView.height) / resources.displayMetrics.density
+    val state = "$visible,${available.toInt()}"
+    if (state != lastKeyboardState) {
+      lastKeyboardState = state
+      webView.post {
+        if (visible && webView.scrollY != 0) {
+          webView.scrollTo(0, 0)
+        }
+        webView.evaluateJavascript("window.__nativeKeyboardChanged?.($state)", null)
       }
     }
   }
@@ -180,6 +210,7 @@ class MainActivity : TauriActivity() {
       appWebView?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(listener)
     }
     keyboardLayoutListener = null
+    AndroidNetworkChanges.observeForeground(this, null)
     engineHeartbeatHandler.removeCallbacks(engineHeartbeatRunnable)
     getSharedPreferences("service_state", Context.MODE_PRIVATE)
       .edit()
@@ -198,6 +229,9 @@ class MainActivity : TauriActivity() {
       .putBoolean("engine_foreground", true)
       .apply()
     UpdateHelper.resumePendingInstall(this)
+    AndroidNetworkChanges.observeForeground(this) {
+      appWebView?.evaluateJavascript("window.__nativeNetworkChanged?.('Android NetworkCallback')", null)
+    }
     if (resumedFromBackground) {
       appWebView?.post {
         appWebView?.evaluateJavascript("window.__showResumeMask?.()", null)
@@ -212,6 +246,7 @@ class MainActivity : TauriActivity() {
       .edit()
       .putBoolean("engine_foreground", false)
       .apply()
+    AndroidNetworkChanges.observeForeground(this, null)
     super.onPause()
   }
 
@@ -221,7 +256,10 @@ class MainActivity : TauriActivity() {
     applySystemBars(isDark, null)
     appWebView?.let { webView ->
       ViewCompat.requestApplyInsets(webView)
-      ViewCompat.getRootWindowInsets(webView)?.let { pushSafeAreaInsets(webView, it) }
+      ViewCompat.getRootWindowInsets(webView)?.let {
+        pushSafeAreaInsets(webView, it)
+        pushKeyboardState(webView, it)
+      }
     }
   }
 
@@ -251,9 +289,13 @@ class MainActivity : TauriActivity() {
     applySystemBars(isDark, null)
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
       pushSafeAreaInsets(webView, insets)
+      pushKeyboardState(webView, insets)
       ViewCompat.onApplyWindowInsets(view, insets)
     }
-    ViewCompat.getRootWindowInsets(webView)?.let { pushSafeAreaInsets(webView, it) }
+    ViewCompat.getRootWindowInsets(webView)?.let {
+      pushSafeAreaInsets(webView, it)
+      pushKeyboardState(webView, it)
+    }
     ViewCompat.requestApplyInsets(webView)
     // Log the provider after WebView creation; never initialize it from the
     // background service just to collect diagnostics.
@@ -270,35 +312,8 @@ class MainActivity : TauriActivity() {
     }
     // Register JavaScript interface so frontend can call Android native methods directly
     webView.addJavascriptInterface(AndroidBridge(this), "AndroidBridge")
-    var lastKeyboardState = ""
     val listener = ViewTreeObserver.OnGlobalLayoutListener {
-      val insets = ViewCompat.getRootWindowInsets(webView)
-      if (insets != null) {
-        val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
-        val frame = android.graphics.Rect()
-        webView.getWindowVisibleDisplayFrame(frame)
-        val position = IntArray(2)
-        webView.getLocationOnScreen(position)
-        // The resized root may already exclude the IME. Use window bounds so
-        // adjustResize does not subtract the keyboard height twice.
-        val windowBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-          windowManager.currentWindowMetrics.bounds.bottom
-        } else {
-          val size = android.graphics.Point()
-          @Suppress("DEPRECATION")
-          windowManager.defaultDisplay.getRealSize(size)
-          size.y
-        }
-        val bottom = if (visible) minOf(frame.bottom,
-          windowBottom - insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
-          else frame.bottom
-        val available = (bottom - position[1]).coerceIn(0, webView.height) / resources.displayMetrics.density
-        val state = "$visible,${available.toInt()}"
-        if (state != lastKeyboardState) {
-          lastKeyboardState = state
-          webView.post { webView.evaluateJavascript("window.__nativeKeyboardChanged?.($state)", null) }
-        }
-      }
+      ViewCompat.getRootWindowInsets(webView)?.let { pushKeyboardState(webView, it) }
     }
     keyboardLayoutListener = listener
     webView.viewTreeObserver.addOnGlobalLayoutListener(listener)
@@ -542,6 +557,11 @@ class MainActivity : TauriActivity() {
    * for any Activity or UI operations.
    */
   inner class AndroidBridge(private val activity: MainActivity) {
+    @JavascriptInterface
+    fun observeNetworkChange() {
+      activity.runOnUiThread { AndroidNetworkChanges.pollForChanges() }
+    }
+
     @JavascriptInterface
     fun takeQuickAction(): String? = synchronized(activity) {
       val action = activity.pendingQuickAction

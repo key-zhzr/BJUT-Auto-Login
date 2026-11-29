@@ -158,8 +158,13 @@ export class AnimatedVisibility {
             opacity: startFrac,
           },
           {
+            opacity: Number((startFrac * 0.92).toFixed(3)),
+            offset: 0.46,
+          },
+          {
             clipPath: `inset(${fullHeight.toFixed(1)}px 0px 0px 0px round ${radius})`,
             opacity: 0,
+            offset: 1,
           },
         ],
         timing,
@@ -195,18 +200,36 @@ export class AnimatedVisibility {
 
     this.element.classList.add('progress-animating');
     const animation = this.element.animate(
-      [
-        {
-          clipPath: `inset(0px 0px ${((1 - startFrac) * fullHeight).toFixed(1)}px 0px round ${radius})`,
-          opacity: startFrac,
-          transform: `translate3d(0, ${((1 - startFrac) * -4).toFixed(2)}px, 0)`,
-        },
-        {
-          clipPath: `inset(0px 0px ${((1 - toFrac) * fullHeight).toFixed(1)}px 0px round ${radius})`,
-          opacity: toFrac,
-          transform: `translate3d(0, ${((1 - toFrac) * -4).toFixed(2)}px, 0)`,
-        },
-      ],
+      visible
+        ? [
+            {
+              clipPath: `inset(0px 0px ${((1 - startFrac) * fullHeight).toFixed(1)}px 0px round ${radius})`,
+              opacity: startFrac,
+              transform: `translate3d(0, ${((1 - startFrac) * -4).toFixed(2)}px, 0)`,
+            },
+            {
+              clipPath: `inset(0px 0px ${((1 - toFrac) * fullHeight).toFixed(1)}px 0px round ${radius})`,
+              opacity: toFrac,
+              transform: `translate3d(0, ${((1 - toFrac) * -4).toFixed(2)}px, 0)`,
+            },
+          ]
+        : [
+            {
+              clipPath: `inset(0px 0px ${((1 - startFrac) * fullHeight).toFixed(1)}px 0px round ${radius})`,
+              opacity: startFrac,
+              transform: `translate3d(0, ${((1 - startFrac) * -4).toFixed(2)}px, 0)`,
+            },
+            {
+              opacity: Number((startFrac * 0.92).toFixed(3)),
+              offset: 0.46,
+            },
+            {
+              clipPath: `inset(0px 0px ${((1 - toFrac) * fullHeight).toFixed(1)}px 0px round ${radius})`,
+              opacity: toFrac,
+              transform: `translate3d(0, ${((1 - toFrac) * -4).toFixed(2)}px, 0)`,
+              offset: 1,
+            },
+          ],
       timing,
     );
     const siblingAnims: Animation[] = [];

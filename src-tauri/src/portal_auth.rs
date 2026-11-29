@@ -3,6 +3,7 @@ use super::{
     LGN_HOST, WLGN_HOST,
 };
 use crate::network_probe::NETWORK_PROBE_TIMEOUT;
+use crate::network_rules;
 use crate::network_trust::{campus_wifi_kind, CampusWifiKind};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use futures_util::{
@@ -173,9 +174,6 @@ const WIFI_HTTPS_REFERER: &str = "https://wlgn.bjut.edu.cn/";
 const LGN_REFERER: &str = "https://lgn.bjut.edu.cn/";
 const LGN_ROOT: &str = "https://lgn.bjut.edu.cn/";
 const LGN6_ROOT: &str = "https://lgn6.bjut.edu.cn/";
-const LGN_PROGRAM_INDEX: &str = "o4OBee1755497815";
-const LGN_PAGE_INDEX: &str = "cHAmjX1755497856";
-const LGN_JS_VERSION: &str = "4.2.2";
 const EPORTAL_XOR_KEY: u16 = 0x16;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -869,6 +867,10 @@ fn probe_body_matches(login_type: &LoginType, url: &str, body: &str) -> bool {
         return false;
     }
     let normalized = body.to_ascii_lowercase();
+    let rules = network_rules::current();
+    let has_signature = |groups: &[Vec<String>]| {
+        groups.iter().any(|group| group.iter().all(|term| normalized.contains(term)))
+    };
     match login_type {
         LoginType::Type1 if url.contains("/page/loadConfig") => {
             jsonp_object(body).is_some_and(|value| {
@@ -879,14 +881,11 @@ fn probe_body_matches(login_type: &LoginType, url: &str, body: &str) -> bool {
             })
         }
         LoginType::Type1 => {
-            normalized.contains("eportal")
-                || normalized.contains("user_account")
+            has_signature(&rules.campus.dorm_signals)
                 || jsonp_object(body).is_some_and(|value| value.get("result").is_some())
         }
         LoginType::Type2 => {
-            normalized.contains("drcom")
-                || normalized.contains("ddddd")
-                || normalized.contains("0mkkey")
+            has_signature(&rules.campus.wifi_signals)
                 || jsonp_object(body).is_some_and(|value| value.get("result").is_some())
         }
         LoginType::Type3 if url.contains("loadUserInfo") => {
@@ -895,14 +894,7 @@ fn probe_body_matches(login_type: &LoginType, url: &str, body: &str) -> bool {
             })
         }
         LoginType::Type3 if url.contains("/drcom/getipv6") => parse_observed_ip(body, true).is_ok(),
-        LoginType::Type3 => {
-            (normalized.contains("dr.comwebloginid_")
-                && normalized.contains("authuserfield")
-                && normalized.contains("ddddd"))
-                || normalized.contains("name=\"v6ip\"")
-                || normalized.contains("name='v6ip'")
-                || normalized.contains("lgn.bjut.edu.cn")
-        }
+        LoginType::Type3 => has_signature(&rules.campus.lgn_signals),
         LoginType::Unknown => false,
     }
 }
@@ -1077,13 +1069,14 @@ fn parse_observed_ip(text: &str, expect_ipv6: bool) -> Result<String, String> {
 }
 
 fn lgn_observed_ipv6_url() -> Result<Url, String> {
+    let rules = network_rules::current();
     let mut url =
         Url::parse("https://lgn6.bjut.edu.cn/drcom/getipv6").map_err(|error| error.to_string())?;
     url.query_pairs_mut()
         .append_pair("callback", "dr1004")
-        .append_pair("program_index", LGN_PROGRAM_INDEX)
-        .append_pair("page_index", LGN_PAGE_INDEX)
-        .append_pair("jsVersion", LGN_JS_VERSION)
+        .append_pair("program_index", &rules.login.lgn_program_index)
+        .append_pair("page_index", &rules.login.lgn_page_index)
+        .append_pair("jsVersion", &rules.login.lgn.js_version)
         .append_pair("v", &random_request_id())
         .append_pair("lang", "zh");
     Ok(url)
@@ -1097,8 +1090,10 @@ fn lgn_login_url(
     stack: AuthStack,
     via_lgn6: bool,
 ) -> Result<Url, String> {
+    let rules = network_rules::current();
+    let login = &rules.login.lgn;
     let host = if via_lgn6 { LGN6_HOST } else { LGN_HOST };
-    let mut url = Url::parse(&format!("https://{host}:802/eportal/portal/login"))
+    let mut url = Url::parse(&format!("https://{host}:802{}", login.path))
         .map_err(|error| error.to_string())?;
     let account = if user.starts_with(",0,") {
         user.to_string()
@@ -1106,7 +1101,7 @@ fn lgn_login_url(
         format!(",0,{user}")
     };
     let fields = [
-        ("callback", "dr1005".to_string()),
+        ("callback", login.callback.clone()),
         ("login_method", "1".to_string()),
         ("user_account", account),
         ("user_password", pass.to_string()),
@@ -1117,7 +1112,7 @@ fn lgn_login_url(
         ("wlan_ac_ip", String::new()),
         ("wlan_ac_name", String::new()),
         ("authex_enable", String::new()),
-        ("jsVersion", LGN_JS_VERSION.to_string()),
+        ("jsVersion", login.js_version.clone()),
         (
             "login_ip_type",
             match stack {
@@ -1127,10 +1122,10 @@ fn lgn_login_url(
             }
             .to_string(),
         ),
-        ("terminal_type", "3".to_string()),
+        ("terminal_type", login.terminal_type.clone()),
         ("lang", "zh-cn".to_string()),
-        ("program_index", LGN_PROGRAM_INDEX.to_string()),
-        ("page_index", LGN_PAGE_INDEX.to_string()),
+        ("program_index", rules.login.lgn_program_index.clone()),
+        ("page_index", rules.login.lgn_page_index.clone()),
     ];
     {
         let mut query = url.query_pairs_mut();
@@ -1146,6 +1141,7 @@ fn lgn_login_url(
 }
 
 fn lgn_logout_url(local_ipv4: &str, observed_ipv6: &str, host: &str) -> Result<Url, String> {
+    let rules = network_rules::current();
     let mut url = Url::parse(&format!("https://{host}:802/eportal/portal/logout"))
         .map_err(|error| error.to_string())?;
     let fields = [
@@ -1161,9 +1157,9 @@ fn lgn_logout_url(local_ipv4: &str, observed_ipv6: &str, host: &str) -> Result<U
         ("wlan_user_mac", "000000000000"),
         ("wlan_ac_ip", ""),
         ("wlan_ac_name", ""),
-        ("jsVersion", LGN_JS_VERSION),
-        ("program_index", LGN_PROGRAM_INDEX),
-        ("page_index", LGN_PAGE_INDEX),
+        ("jsVersion", &rules.login.lgn.js_version),
+        ("program_index", &rules.login.lgn_program_index),
+        ("page_index", &rules.login.lgn_page_index),
     ];
     {
         let mut query = url.query_pairs_mut();
@@ -1179,9 +1175,12 @@ fn lgn_logout_url(local_ipv4: &str, observed_ipv6: &str, host: &str) -> Result<U
 }
 
 pub(crate) fn lgn_user_info_url(compatibility: VpnCompatibility) -> String {
+    let rules = network_rules::current();
     let query = format!(
-        "callback=726427262624&lang=6c7e3b7578&program_index=79225954737327212323222f212e2723&page_index=755e577b7c4e27212323222f212e2320&user_account=&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=262626262626262626262626&jsVersion={}&encrypt=1&v={}&lang=zh",
-        eportal_encrypt(LGN_JS_VERSION),
+        "callback=726427262624&lang=6c7e3b7578&program_index={}&page_index={}&user_account=&wlan_user_ip=&wlan_user_ipv6=&wlan_user_mac=262626262626262626262626&jsVersion={}&encrypt=1&v={}&lang=zh",
+        eportal_encrypt(&rules.login.lgn_program_index),
+        eportal_encrypt(&rules.login.lgn_page_index),
+        eportal_encrypt(&rules.login.lgn.js_version),
         random_request_id()
     );
     if compatibility == VpnCompatibility::Maximum {
@@ -1500,13 +1499,16 @@ fn type1_login_url(
     ipv6: &str,
 ) -> Result<Url, String> {
     let mut url = Url::parse(login_base).map_err(|error| error.to_string())?;
+    let rules = network_rules::current();
+    let login = &rules.login.dorm;
+    url.set_path(&login.path);
     let account = if user.to_ascii_lowercase().ends_with("@campus") {
         user.to_string()
     } else {
         format!("{user}@campus")
     };
     url.query_pairs_mut()
-        .append_pair("callback", "dr1003")
+        .append_pair("callback", &login.callback)
         .append_pair("login_method", "1")
         .append_pair("user_account", &account)
         .append_pair("user_password", pass)
@@ -1515,11 +1517,11 @@ fn type1_login_url(
         .append_pair("wlan_user_mac", "000000000000")
         .append_pair("wlan_ac_ip", "")
         .append_pair("wlan_ac_name", "")
-        .append_pair("jsVersion", "4.2.1")
+        .append_pair("jsVersion", &login.js_version)
         // The successful HTTPS:802 capture sends terminal_type=1. Earlier
         // examples containing 3 were page-specific and did not match the
         // observed dormitory login request.
-        .append_pair("terminal_type", "1")
+        .append_pair("terminal_type", &login.terminal_type)
         .append_pair("lang", "zh-cn")
         .append_pair("v", &random_request_id())
         .append_pair("lang", "zh");
@@ -1580,8 +1582,11 @@ fn type2_login_url(compatibility: VpnCompatibility, user: &str, pass: &str) -> R
         WIFI_HTTPS_LOGIN
     };
     let mut url = Url::parse(base).map_err(|error| error.to_string())?;
+    let rules = network_rules::current();
+    let login = &rules.login.wifi;
+    url.set_path(&login.path);
     url.query_pairs_mut()
-        .append_pair("callback", "dr1003")
+        .append_pair("callback", &login.callback)
         .append_pair("DDDDD", user)
         .append_pair("upass", pass)
         .append_pair("0MKKey", "123456")
@@ -1591,9 +1596,9 @@ fn type2_login_url(compatibility: VpnCompatibility, user: &str, pass: &str) -> R
         .append_pair("R6", "0")
         .append_pair("para", "00")
         .append_pair("v6ip", "")
-        .append_pair("terminal_type", "1")
+        .append_pair("terminal_type", &login.terminal_type)
         .append_pair("lang", "zh-cn")
-        .append_pair("jsVersion", "4.1")
+        .append_pair("jsVersion", &login.js_version)
         .append_pair("v", &random_request_id())
         .append_pair("lang", "zh");
     Ok(url)

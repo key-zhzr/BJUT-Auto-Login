@@ -1,5 +1,6 @@
 //! Credential-free system-path connectivity checks.
 use crate::network_probe::NETWORK_PROBE_TIMEOUT;
+use crate::network_rules::{self, ProbeExpectation};
 #[cfg(target_os = "android")]
 use crate::usable_physical_ipv4;
 
@@ -56,33 +57,13 @@ async fn probe_internal(
         Ok(client) => client,
         Err(_) => return Vec::new(),
     };
-    let targets = [
-        (
-            "Google generate_204",
-            "https://connectivitycheck.gstatic.com/generate_204",
-            0u8,
-        ),
-        (
-            "Cloudflare generate_204",
-            "https://cp.cloudflare.com/generate_204",
-            0u8,
-        ),
-        (
-            "Apple Captive Portal",
-            "http://captive.apple.com/hotspot-detect.html",
-            1u8,
-        ),
-        (
-            "Microsoft Connect Test",
-            "http://www.msftconnecttest.com/connecttest.txt",
-            2u8,
-        ),
-    ];
-    let checks = targets.into_iter().map(|(label, url, validation)| {
+    let rules = network_rules::current();
+    let checks = rules.probes.system.iter().map(|target| {
         let client = client.clone();
         async move {
+            let label = target.label();
             let response = match client
-                .get(url)
+                .get(&target.url)
                 .header("Cache-Control", "no-cache, no-store")
                 .send()
                 .await
@@ -97,13 +78,13 @@ async fn probe_internal(
                 }
             };
             let status = response.status();
-            let success = match validation {
-                0 => status == reqwest::StatusCode::NO_CONTENT,
-                1 if response.status().is_success() => response
+            let success = match target.expect {
+                ProbeExpectation::NoContent => status == reqwest::StatusCode::NO_CONTENT,
+                ProbeExpectation::Apple if status.is_success() => response
                     .text()
                     .await
                     .is_ok_and(|text| text.contains("Success")),
-                2 if response.status().is_success() => response
+                ProbeExpectation::Microsoft if status.is_success() => response
                     .text()
                     .await
                     .is_ok_and(|text| text.trim() == "Microsoft Connect Test"),

@@ -7,7 +7,9 @@ import {
   VirtualLogsController,
   computeVirtualRange,
   estimateLogEntryHeight,
+  formatScrubberTimestamp,
   mergeLogSnapshots,
+  parseRouterLogLines,
 } from '../src/virtual-logs.ts';
 
 function makeEntry(index, overrides = {}) {
@@ -256,8 +258,9 @@ test('VirtualLogsController search debounces at configured interval while filter
   assert.equal(controller.getCountBadgeText(), '2 / 3 条');
 
   // Level & module filters update synchronously without debounce:
-  controller.setLevel('success');
-  assert.equal(controller.getStateSummary().filteredCount, 1);
+  controller.setLevel('info');
+  assert.equal(controller.getStateSummary().filteredCount, 2);
+  assert.equal(controller.getFilteredEntry(0).outcome, 'success');
   controller.setLevel('all');
   controller.filterByModule('网络');
   assert.equal(controller.getStateSummary().filteredCount, 1);
@@ -457,5 +460,52 @@ test('VirtualLogsController mounts <= 70 DOM rows out of 5,000, updates scroll c
   assert.equal(countBadge.textContent, '0 / 5000 条');
   assert.equal(scrollButton.hidden, true);
 
+  controller.destroy();
+});
+
+test('dual local/router source switching, router log parsing, and timestamp scrubber lookup', () => {
+  const parsed = parseRouterLogLines([
+    '[2026-11-28 14:46:52] [portal] lan3 认证成功',
+    'Sat Nov 28 14:47:01 2026 daemon.err bjut-al[99]: eth1 connect timeout',
+    '2026/11/28 14:47:10 auth ok',
+    'Sat Nov 28 14:47:15 2026 daemon.warn bjut-al[99]: timeout during optional retry',
+  ].join('\n'));
+  assert.equal(parsed.length, 4);
+  assert.equal(parsed[0].time, '2026-11-28 14:46:52');
+  assert.equal(parsed[0].module, 'portal');
+  assert.equal(parsed[0].type, 'info');
+  assert.equal(parsed[0].outcome, 'success');
+  assert.equal(parsed[1].time, '2026-11-28 14:47:01');
+  assert.equal(parsed[1].type, 'error');
+  assert.equal(parsed[3].type, 'warning');
+  assert.equal(formatScrubberTimestamp('2026/11/28 14:46:52'), '2026-11-28 14:46:52');
+
+  const controller = new VirtualLogsController({ searchDebounceMs: 0 });
+  controller.setEntries([makeEntry(0, { time: '2026-11-28 10:00:00', module: '本机', message: 'local-init' })]);
+  controller.setRouterEntries(parsed);
+
+  assert.equal(controller.getSourceMode(), 'local');
+  assert.equal(controller.getFilteredEntries().length, 1);
+
+  controller.setSourceMode('router');
+  assert.equal(controller.getSourceMode(), 'router');
+  assert.equal(controller.getFilteredEntries().length, 4);
+
+  // Live local appends continue buffering in localModel while viewing router logs.
+  controller.append({ time: '2026-11-28 10:01:00', module: '本机', message: 'local-live-while-router', type: 'info' });
+  assert.equal(controller.getFilteredEntries().length, 4);
+
+  // Level filter applies uniformly across both sources.
+  controller.setLevel('error');
+  assert.equal(controller.getFilteredEntries().length, 1);
+  assert.equal(controller.getFilteredEntry(0)?.message.includes('timeout'), true);
+
+  controller.setLevel('all');
+  controller.setSourceMode('local');
+  assert.equal(controller.getFilteredEntries().length, 2);
+  assert.equal(controller.getFilteredEntry(1)?.message, 'local-live-while-router');
+
+  // getEntryAtScrollTop maps viewport offset back to log timestamps cleanly.
+  assert.equal(controller.getEntryAtScrollTop(0)?.time, '2026-11-28 10:00:00');
   controller.destroy();
 });

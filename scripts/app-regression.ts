@@ -260,9 +260,13 @@ mockIPC(async (cmd, payload: any = {}) => {
     return null;
   }
   if (cmd === 'begin_billing_webvpn') {
+    if (fixtureOptions.has('webvpn-browser')) {
+      return {stage:'browser_required',challengeId:null,message:'请在学校 WebVPN 页面完成浏览器校验'};
+    }
     await fixtureCaptcha('学校统一认证验证码');
     return {stage:'sms',challengeId:'fixture-challenge',message:'请完成学校要求的短信验证'};
   }
+  if (cmd === 'open_official_billing_webvpn') return payload.external ? 'external' : 'embedded';
   if (cmd === 'verify_billing_webvpn') {
     if (payload.resend) return {stage:'sms',challengeId:'fixture-challenge',message:'验证码已请求，请查看短信'};
     if (payload.token !== '123456') throw new Error('验证码未通过');
@@ -607,7 +611,10 @@ button.addEventListener('click',async()=>{
     await wait(()=>calls.some(call=>call.cmd==='router_request'&&call.payload.operation==='account_save'&&call.payload.args.username==='25000011'&&call.payload.args.password===''));
     await wait(()=>!document.getElementById('router-admin-editor'));
     click('[data-target="logs"]');
-    await wait(()=>document.getElementById('router-logs-content')!.textContent!.includes('lan3 认证'));
+    await wait(()=>!(document.getElementById('btn-logs-source-toggle') as HTMLButtonElement).disabled);
+    click('#btn-logs-source-toggle');
+    await wait(()=>document.getElementById('logs-content')!.textContent!.includes('lan3 认证'));
+    click('#btn-logs-source-toggle');
     click('[data-target="settings"]');
     click('[data-settings-target="router"]');
     await wait(()=>(document.getElementById('router-service-interval') as HTMLInputElement).value==='20');

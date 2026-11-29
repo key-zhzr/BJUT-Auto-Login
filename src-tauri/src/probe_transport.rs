@@ -15,7 +15,6 @@ use tokio::{
 
 const PUBLIC_RESOLVERS: [&str; 3] = ["223.5.5.5", "223.6.6.6", "2400:3200::1"];
 const IPV6_DNS_ATTEMPT: Duration = Duration::from_millis(500);
-pub(crate) const IPV6_PROBE_HOST: &str = "ipv6.msftconnecttest.com";
 
 pub(crate) struct Ipv6Resolution {
     pub(crate) configured: Result<Vec<IpAddr>, ProbeFailure>,

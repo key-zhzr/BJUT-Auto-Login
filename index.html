@@ -269,8 +269,14 @@
         <section id="billing-center" class="page">
           <header class="page-header billing-center-header">
             <div class="billing-center-heading">
-              <button id="btn-close-billing" class="billing-back-button settings-back-button" type="button">
-                <i data-lucide="arrow-left"></i><span>返回控制台</span>
+              <button
+                id="btn-close-billing"
+                class="billing-back-button settings-back-button page-circle-btn"
+                type="button"
+                aria-label="返回控制台"
+                title="返回控制台"
+              >
+                <i data-lucide="chevron-left"></i>
               </button>
               <h1>校园网计费中心</h1>
             </div>
@@ -740,7 +746,13 @@
         <section id="accounts" class="page">
           <header class="page-header accounts-header">
             <h1>账号管理</h1>
-            <button id="btn-show-add" class="btn btn-primary" type="button"><i data-lucide="plus"></i> 添加账号</button>
+            <button
+              id="btn-show-add"
+              class="btn btn-primary page-circle-btn page-circle-btn-primary"
+              type="button"
+              aria-label="添加账号"
+              title="添加账号"
+            ><i data-lucide="plus"></i></button>
           </header>
 
           <section id="discovered-account-card" class="account-discovery-card glass-card" hidden aria-live="polite">
@@ -763,7 +775,18 @@
           </div>
 
           <section id="router-accounts-panel" class="glass-card router-page-panel" hidden>
-            <div class="router-panel-header"><h3>路由账号</h3><span id="router-accounts-count"></span><button id="btn-router-add-account" type="button" class="btn btn-primary btn-sm">添加账号</button></div><p id="router-accounts-message" role="status"></p>
+            <div class="router-panel-header">
+              <h3>路由账号</h3>
+              <span id="router-accounts-count"></span>
+              <button
+                id="btn-router-add-account"
+                type="button"
+                class="btn btn-primary btn-sm page-circle-btn page-circle-btn-primary"
+                aria-label="添加路由账号"
+                title="添加路由账号"
+              ><i data-lucide="plus"></i></button>
+            </div>
+            <p id="router-accounts-message" role="status"></p>
             <div id="router-accounts-list"></div>
             <details id="router-sync-details"><summary><span>同步本机账号至路由器</span><i class="disclosure-chevron" data-lucide="chevron-down" aria-hidden="true"></i></summary>
               <div id="router-sync-accounts" class="router-sync-accounts"></div>
@@ -915,114 +938,176 @@
         <!-- Logs -->
         <section id="logs" class="page">
           <header class="page-header logs-header">
-            <h1>运行日志</h1>
+            <button
+              id="btn-logs-source-toggle"
+              class="logs-source-switcher"
+              type="button"
+              disabled
+              aria-label="运行日志"
+            >
+              <h1>运行日志</h1>
+              <span id="logs-source-badge" class="logs-source-badge" hidden>本机</span>
+              <i class="logs-source-chevron" data-lucide="chevron-down" hidden aria-hidden="true"></i>
+            </button>
             <div class="logs-actions">
-              <button
-                id="btn-toggle-log-search"
-                class="btn btn-secondary btn-sm header-compact-action"
-                type="button"
-                aria-expanded="false"
-                aria-controls="log-search-bar"
-              >
-                <i data-lucide="search"></i>
-                <span>搜索</span>
-                <span class="header-action-dot" hidden aria-hidden="true"></span>
-              </button>
-              <div class="header-overflow-anchor">
+              <div id="logs-action-pill" class="logs-action-pill">
+                <div id="log-search-inline" class="logs-search-inline" aria-hidden="true">
+                  <input id="log-search" type="search" placeholder="搜索时间、模块或日志内容" autocomplete="off" />
+                  <span id="log-filter-count" class="log-filter-count">0 条</span>
+                  <button id="btn-clear-log-search" class="btn-icon log-search-clear" type="button" aria-label="收起搜索框" hidden>
+                    <i data-lucide="x"></i>
+                  </button>
+                </div>
                 <button
-                  id="btn-logs-more"
-                  class="btn-icon header-overflow-trigger"
+                  id="btn-toggle-log-search"
+                  class="logs-pill-btn"
                   type="button"
-                  aria-label="更多日志操作"
-                  title="更多操作"
+                  aria-label="搜索日志"
+                  title="搜索日志"
                   aria-expanded="false"
-                  aria-haspopup="menu"
-                  aria-controls="logs-overflow-menu"
+                  aria-controls="log-search-inline"
                 >
-                  <i data-lucide="more-vertical"></i>
+                  <i data-lucide="search"></i>
                   <span class="header-action-dot" hidden aria-hidden="true"></span>
                 </button>
-                <div
-                  id="logs-overflow-menu"
-                  class="header-overflow-menu"
-                  role="menu"
-                  popover="manual"
-                  hidden
-                  aria-labelledby="btn-logs-more"
-                >
+                <span class="logs-pill-divider" aria-hidden="true"></span>
+                <div class="header-overflow-anchor">
                   <button
-                    id="btn-toggle-log-filters"
-                    class="header-overflow-item"
+                    id="btn-logs-more"
+                    class="btn-icon header-overflow-trigger"
                     type="button"
-                    role="menuitem"
+                    aria-label="更多日志操作"
+                    title="更多操作"
                     aria-expanded="false"
-                    aria-controls="log-filter-controls"
+                    aria-haspopup="menu"
+                    aria-controls="logs-overflow-menu"
                   >
-                    <i data-lucide="filter"></i>
-                    <span class="header-overflow-item-label">筛选条件</span>
-                    <span id="logs-filter-summary-badge" class="header-overflow-badge" hidden></span>
+                    <i data-lucide="more-vertical"></i>
+                    <span class="header-action-dot" hidden aria-hidden="true"></span>
                   </button>
-                  <button id="btn-diagnostic-bundle" class="header-overflow-item" type="button" role="menuitem">
-                    <i data-lucide="shield-check"></i>
-                    <span>复制诊断包</span>
-                  </button>
-                  <button id="btn-export-logs" class="header-overflow-item" type="button" role="menuitem">
-                    <i data-lucide="download"></i>
-                    <span>导出日志</span>
-                  </button>
-                  <div class="header-overflow-divider" role="separator"></div>
-                  <button id="btn-clear-logs" class="header-overflow-item is-danger" type="button" role="menuitem">
-                    <i data-lucide="trash-2"></i>
-                    <span>清空日志</span>
-                  </button>
+                  <div
+                    id="logs-overflow-menu"
+                    class="header-overflow-menu"
+                    role="menu"
+                    popover="manual"
+                    hidden
+                    aria-labelledby="btn-logs-more"
+                  >
+                    <button
+                      id="btn-clear-log-module"
+                      class="header-overflow-item is-active"
+                      type="button"
+                      role="menuitem"
+                      hidden
+                    >
+                      <i data-lucide="filter"></i>
+                      <span class="header-overflow-item-label">清除模块筛选</span>
+                    </button>
+                    <button
+                      id="btn-log-submenu-session"
+                      class="header-overflow-item header-overflow-parent"
+                      type="button"
+                      data-submenu-toggle="session"
+                      aria-expanded="false"
+                      aria-controls="log-submenu-session"
+                    >
+                      <i data-lucide="history"></i>
+                      <span class="header-overflow-item-label">启动会话</span>
+                      <span id="log-session-current-label" class="header-overflow-badge">全部启动</span>
+                      <i class="header-overflow-chevron" data-lucide="chevron-down" aria-hidden="true"></i>
+                    </button>
+                    <div
+                      id="log-submenu-session"
+                      class="header-overflow-submenu"
+                      role="group"
+                      aria-label="启动会话筛选"
+                      hidden
+                    >
+                      <button
+                        type="button"
+                        class="header-overflow-item header-overflow-radio is-selected"
+                        role="menuitemradio"
+                        aria-checked="true"
+                        data-log-session="all"
+                      >
+                        <i class="header-overflow-check" data-lucide="check" aria-hidden="true"></i>
+                        <span>全部启动</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="header-overflow-item header-overflow-radio"
+                        role="menuitemradio"
+                        aria-checked="false"
+                        data-log-session="current"
+                      >
+                        <i class="header-overflow-check" data-lucide="check" aria-hidden="true"></i>
+                        <span>本次启动</span>
+                      </button>
+                    </div>
+                    <button
+                      id="btn-log-submenu-level"
+                      class="header-overflow-item header-overflow-parent"
+                      type="button"
+                      data-submenu-toggle="level"
+                      aria-expanded="false"
+                      aria-controls="log-submenu-level"
+                    >
+                      <i data-lucide="sliders-horizontal"></i>
+                      <span class="header-overflow-item-label">日志级别</span>
+                      <span id="log-level-current-label" class="header-overflow-badge">全部级别</span>
+                      <i class="header-overflow-chevron" data-lucide="chevron-down" aria-hidden="true"></i>
+                    </button>
+                    <div
+                      id="log-submenu-level"
+                      class="header-overflow-submenu"
+                      role="group"
+                      aria-label="日志级别筛选"
+                      hidden
+                    >
+                      <button
+                        type="button"
+                        class="header-overflow-item header-overflow-radio is-selected"
+                        role="menuitemradio"
+                        aria-checked="true"
+                        data-log-level="all"
+                      >
+                        <i class="header-overflow-check" data-lucide="check" aria-hidden="true"></i>
+                        <span>全部级别</span>
+                      </button>
+                    </div>
+                    <div class="header-overflow-divider" role="separator"></div>
+                    <button id="btn-router-logs-refresh" class="header-overflow-item" type="button" role="menuitem" hidden>
+                      <i data-lucide="refresh-cw"></i>
+                      <span>刷新路由日志</span>
+                    </button>
+                    <button id="btn-diagnostic-bundle" class="header-overflow-item" type="button" role="menuitem">
+                      <i data-lucide="shield-check"></i>
+                      <span>复制诊断包</span>
+                    </button>
+                    <button id="btn-export-logs" class="header-overflow-item" type="button" role="menuitem">
+                      <i data-lucide="download"></i>
+                      <span>导出日志</span>
+                    </button>
+                    <div class="header-overflow-divider" role="separator"></div>
+                    <button id="btn-clear-logs" class="header-overflow-item is-danger" type="button" role="menuitem">
+                      <i data-lucide="trash-2"></i>
+                      <span>清空日志</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
           </header>
 
-          <div id="log-filters-drawer" class="log-filters glass-card" hidden>
-            <div id="log-search-bar" class="log-search-bar" hidden>
-              <div class="log-search-input-wrap">
-                <i class="log-search-icon" data-lucide="search" aria-hidden="true"></i>
-                <input id="log-search" type="search" placeholder="搜索时间、模块或日志内容" autocomplete="off" />
-                <button id="btn-clear-log-search" class="btn-icon log-search-clear" type="button" aria-label="清空搜索" hidden>
-                  <i data-lucide="x"></i>
-                </button>
-              </div>
-            </div>
-            <div id="log-filter-controls" class="log-filter-controls" hidden>
-              <div class="custom-select compact-select" id="log-session-filter" aria-label="启动会话">
-                <div class="custom-select-trigger" tabindex="0"><span>全部启动</span><i data-lucide="chevron-down"></i></div>
-                <div class="custom-select-options">
-                  <div class="custom-option selected" data-value="all">全部启动</div>
-                  <div class="custom-option" data-value="current">本次启动</div>
-                </div>
-              </div>
-              <div class="custom-select compact-select" id="log-level-filter" aria-label="日志级别">
-                <div class="custom-select-trigger" tabindex="0"><span>全部级别</span><i data-lucide="chevron-down"></i></div>
-                <div class="custom-select-options">
-                  <div class="custom-option selected" data-value="all">全部级别</div>
-                  <div class="custom-option" data-value="error">错误</div>
-                  <div class="custom-option" data-value="success">成功</div>
-                  <div class="custom-option" data-value="info">信息</div>
-                  <div class="custom-option" data-value="debug">调试</div>
-                </div>
-              </div>
-            </div>
-            <span id="log-filter-count" class="log-filter-count">0 条</span>
-          </div>
-
-          <details id="router-logs-panel" class="glass-card router-page-panel" hidden open>
-            <summary class="diagnostic-disclosure-summary"><span>路由器日志</span><i class="disclosure-chevron" data-lucide="chevron-down" aria-hidden="true"></i></summary>
-            <div class="router-actions"><button id="btn-router-logs-refresh" class="btn btn-secondary btn-sm" type="button">刷新</button></div>
-            <pre id="router-logs-content" class="router-log-content">正在读取…</pre>
-          </details>
-
           <div class="logs-viewport-wrap">
-            <div class="logs-container glass-card">
+            <div class="logs-container">
               <div id="logs-content" class="logs-content">
                 <!-- Dynamically populated -->
               </div>
+            </div>
+            <div id="logs-scrubber-track" class="logs-scrubber-track" aria-hidden="true" hidden>
+              <div id="logs-scrubber-tooltip" class="logs-scrubber-tooltip" hidden></div>
+              <div id="logs-scrubber-thumb" class="logs-scrubber-thumb"></div>
             </div>
             <button id="btn-scroll-logs" class="btn btn-secondary btn-sm logs-scroll-fab" type="button" hidden aria-label="滚动到日志底部">
               <i data-lucide="arrow-down-to-line"></i>
@@ -1035,8 +1120,15 @@
         <section id="settings" class="page">
           <header class="page-header settings-header">
             <div class="settings-header-copy">
-              <button id="btn-settings-back" class="settings-back-button" type="button" hidden>
-                <i data-lucide="arrow-left"></i><span>返回设置</span>
+              <button
+                id="btn-settings-back"
+                class="settings-back-button page-circle-btn"
+                type="button"
+                aria-label="返回设置"
+                title="返回设置"
+                hidden
+              >
+                <i data-lucide="chevron-left"></i>
               </button>
               <h1 id="settings-page-title">设置</h1>
             </div>
@@ -1529,14 +1621,10 @@
                   </div>
                   <div class="custom-select" id="setting-log-level">
                     <div class="custom-select-trigger">
-                      <span>INFO (信息 - 默认)</span>
+                      <span>信息</span>
                       <i data-lucide="chevron-down"></i>
                     </div>
-                    <div class="custom-select-options">
-                      <div class="custom-option" data-value="debug">DEBUG (调试)</div>
-                      <div class="custom-option selected" data-value="info">INFO (信息 - 默认)</div>
-                      <div class="custom-option" data-value="error">ERROR (错误)</div>
-                    </div>
+                    <div class="custom-select-options"></div>
                   </div>
                 </div>
                 <div class="setting-item"><div class="setting-info"><h4>首次使用引导</h4><p>查看账号、网络与后台运行的设置步骤。</p></div><button class="btn btn-secondary btn-sm" id="btn-onboarding" type="button">重新查看</button></div>

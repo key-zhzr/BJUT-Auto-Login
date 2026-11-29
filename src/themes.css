@@ -816,9 +816,9 @@ html:root[data-theme] {
 
 :root[data-theme="apple27"] #settings > .page-header,
 :root[data-theme="winui"] #settings > .page-header {
-  align-items: flex-start;
-  flex-direction: column;
-  gap: 0.1rem;
+  align-items: center;
+  flex-direction: row;
+  gap: 0.72rem;
 }
 
 :root[data-theme="apple27"] .logo,
@@ -903,8 +903,8 @@ html:root[data-theme] {
   font-weight: 600;
 }
 
-:root[data-theme="apple27"] body.is-desktop .btn:not(.btn-icon),
-:root[data-theme="winui"] body.is-desktop .btn:not(.btn-icon) {
+:root[data-theme="apple27"] body.is-desktop .btn:not(.btn-icon):not(.page-circle-btn),
+:root[data-theme="winui"] body.is-desktop .btn:not(.btn-icon):not(.page-circle-btn) {
   height: var(--theme-control-height);
   min-height: var(--theme-control-height);
   padding-block: 0;
@@ -1909,4 +1909,24 @@ html:root[data-theme] {
   :root[data-theme="basic"] .custom-option {
     transition: none !important;
   }
+}
+
+/* Cascade-safe circular icon-only back/add action buttons across all themes */
+:root[data-theme] :is(.page-circle-btn, .btn.page-circle-btn, .btn-primary.page-circle-btn) {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
+}
+
+:root[data-theme] body.is-android :is(.page-circle-btn, .btn.page-circle-btn, .btn-primary.page-circle-btn) {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 999px;
 }

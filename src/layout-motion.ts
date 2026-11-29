@@ -1,7 +1,7 @@
 import { AnimatedVisibility } from './animated-visibility';
 
 const visibility = new WeakMap<HTMLElement, AnimatedVisibility>();
-const resizing = new WeakMap<HTMLElement, { animation: Animation; cleanup: () => void }>();
+const resizing = new WeakMap<HTMLElement, { animation: Animation; auxAnims: Animation[]; cleanup: () => void }>();
 const disclosureAnims = new WeakMap<
   HTMLDetailsElement,
   {
@@ -74,8 +74,129 @@ function stop(element: HTMLElement) {
   if (!previous) return;
   previous.animation.onfinish = null;
   previous.animation.cancel();
+  previous.auxAnims.forEach(a => a.cancel());
   previous.cleanup();
   resizing.delete(element);
+}
+
+function sanitizeGhostNode(node: HTMLElement): void {
+  const clean = (el: Element) => {
+    for (const attr of Array.from(el.attributes)) {
+      if (
+        attr.name === 'id'
+        || attr.name === 'name'
+        || attr.name === 'role'
+        || attr.name === 'aria-selected'
+        || attr.name === 'aria-checked'
+        || attr.name === 'aria-expanded'
+        || attr.name.startsWith('data-')
+      ) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  };
+  clean(node);
+  node.querySelectorAll('*').forEach(clean);
+}
+
+interface ShrinkSnapshot {
+  element: HTMLElement;
+  rect: DOMRect;
+  canvases: { width: number; height: number; canvas: HTMLCanvasElement }[];
+}
+
+function snapshotVisibleChildren(element: HTMLElement): { rect: DOMRect; children: ShrinkSnapshot[] } {
+  const rect = element.getBoundingClientRect();
+  const children: ShrinkSnapshot[] = [];
+  for (const child of Array.from(element.children)) {
+    if (!(child instanceof HTMLElement) || child.hidden) continue;
+    if (child.id === 'nav' || child.classList.contains('billing-mobile-nav')) continue;
+    if (child.querySelector('#nav, .billing-mobile-nav')) continue;
+    const cs = getComputedStyle(child);
+    if (cs.display === 'none' || cs.position === 'fixed') continue;
+    const childRect = child.getBoundingClientRect();
+    if (childRect.width <= 0 || childRect.height <= 0) continue;
+    const canvases = Array.from(child.querySelectorAll('canvas')).map(canvas => ({
+      width: canvas.width,
+      height: canvas.height,
+      canvas,
+    }));
+    children.push({ element: child, rect: childRect, canvases });
+  }
+  return { rect, children };
+}
+
+function createDetachedShrinkPortal(
+  hostElement: HTMLElement,
+  snapshot: { rect: DOMRect; children: ShrinkSnapshot[] },
+  beforeHeight: number,
+): HTMLElement | null {
+  if (!(beforeHeight > 0) || typeof document === 'undefined' || !document.body) return null;
+  const hostAfterChildren = new Set<Element>();
+  for (const child of Array.from(hostElement.children)) {
+    if (child instanceof HTMLElement && !child.hidden && getComputedStyle(child).display !== 'none') {
+      hostAfterChildren.add(child);
+    }
+  }
+  const beforeVisibleSet = new Set(snapshot.children.map(item => item.element));
+  let hasAddedOrShown = false;
+  for (const el of hostAfterChildren) {
+    if (!beforeVisibleSet.has(el as HTMLElement)) {
+      hasAddedOrShown = true;
+      break;
+    }
+  }
+  const removedOrHidden = snapshot.children.filter(item => !hostAfterChildren.has(item.element));
+  if (removedOrHidden.length === 0) return null;
+  // When live content is swapped in-place (e.g. tabs/onboarding steps), keep transitions clean without ghosting.
+  if (hasAddedOrShown && hostElement.offsetHeight > 0) return null;
+
+  const portal = document.createElement('div');
+  portal.className = 'layout-resize-ghost-portal';
+  portal.setAttribute('aria-hidden', 'true');
+  portal.inert = true;
+  const zIndex = hostElement.closest('.modal-overlay') ? 4050 : 2900;
+  portal.style.cssText = [
+    'position:fixed',
+    `left:${snapshot.rect.left.toFixed(2)}px`,
+    `top:${snapshot.rect.top.toFixed(2)}px`,
+    `width:${snapshot.rect.width.toFixed(2)}px`,
+    `height:${beforeHeight.toFixed(2)}px`,
+    'overflow:clip',
+    'pointer-events:none',
+    'user-select:none',
+    `z-index:${zIndex}`,
+  ].join(';');
+
+  for (const item of removedOrHidden) {
+    const clone = item.element.cloneNode(true) as HTMLElement;
+    sanitizeGhostNode(clone);
+    clone.style.position = 'absolute';
+    clone.style.left = `${(item.rect.left - snapshot.rect.left).toFixed(2)}px`;
+    clone.style.top = `${(item.rect.top - snapshot.rect.top).toFixed(2)}px`;
+    clone.style.width = `${item.rect.width.toFixed(2)}px`;
+    clone.style.height = `${item.rect.height.toFixed(2)}px`;
+    clone.style.margin = '0';
+    clone.style.boxSizing = 'border-box';
+    const clonedCanvases = Array.from(clone.querySelectorAll('canvas'));
+    for (let i = 0; i < clonedCanvases.length && i < item.canvases.length; i += 1) {
+      const src = item.canvases[i];
+      const dst = clonedCanvases[i];
+      try {
+        const ctx = dst.getContext('2d');
+        if (ctx && src.width > 0 && src.height > 0) {
+          dst.width = src.width;
+          dst.height = src.height;
+          ctx.drawImage(src.canvas, 0, 0);
+        }
+      } catch {
+        // Ignore tainted canvas errors during visual transition cloning.
+      }
+    }
+    portal.appendChild(clone);
+  }
+
+  return portal.childElementCount > 0 ? portal : null;
 }
 
 export interface ScrollAnchorHandle {
@@ -179,39 +300,91 @@ function heightTransition(
   to: number,
   finished: () => void = () => {},
   anchor: ScrollAnchorHandle = createUpperHalfScrollAnchor(element, false),
+  portal: HTMLElement | null = null,
 ) {
-  if (Math.abs(from - to) < 1 || from <= 0 || to <= 0 || reduced() || !element.animate) {
+  if (Math.abs(from - to) < 1 || from <= 0 || to < 0 || reduced() || !element.animate) {
+    portal?.remove();
     finished();
     anchor.sync();
     anchor.release?.();
     return;
   }
-  const overflow = element.style.overflow, sizing = element.style.boxSizing;
-  element.style.overflow = 'clip'; element.style.boxSizing = 'border-box';
+  const shrinking = to < from;
+  const overflow = element.style.overflow;
+  const sizing = element.style.boxSizing;
+  const display = element.style.display;
+  const prevMinHeight = element.style.minHeight;
+  const computedDisplay = getComputedStyle(element).display;
+  if (shrinking && computedDisplay === 'none') {
+    element.style.display = 'block';
+  }
+  if (to === 0) {
+    element.style.minHeight = '0px';
+  }
+  element.style.overflow = 'clip';
+  element.style.boxSizing = 'border-box';
+
+  const auxAnims: Animation[] = [];
+  const duration = to > from ? 220 : 185;
+  const easing = 'cubic-bezier(0.2, 0.7, 0.3, 1)';
+
+  if (shrinking && portal && document.body) {
+    document.body.appendChild(portal);
+    auxAnims.push(portal.animate(
+      [
+        { height: `${from}px`, opacity: 1 },
+        { height: `${Math.max(0, from - (from - to) * 0.48)}px`, opacity: 1, offset: 0.48 },
+        { height: `${to}px`, opacity: 0, offset: 1 },
+      ],
+      { duration, easing, fill: 'both' },
+    ));
+  }
+
   const cleanup = () => {
+    portal?.remove();
     element.style.overflow = overflow;
     element.style.boxSizing = sizing;
+    element.style.display = display;
+    element.style.minHeight = prevMinHeight;
     anchor.stop();
     anchor.release?.();
   };
-  const animation = element.animate([{ height: `${from}px` }, { height: `${to}px` }], {
-    duration: to > from ? 220 : 180, easing: 'cubic-bezier(0.2, 0.7, 0.3, 1)', fill: 'both',
+  const fromKeyframe: Keyframe = { height: `${from}px` };
+  const toKeyframe: Keyframe = to === 0
+    ? { height: '0px', paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px' }
+    : { height: `${to}px` };
+
+  const animation = element.animate([fromKeyframe, toKeyframe], {
+    duration,
+    easing,
+    fill: 'both',
   });
   anchor.sync();
   anchor.startLoop();
-  resizing.set(element, { animation, cleanup });
+  resizing.set(element, { animation, auxAnims, cleanup });
   animation.onfinish = () => {
     if (resizing.get(element)?.animation !== animation) return;
-    finished(); animation.cancel(); cleanup(); resizing.delete(element);
+    finished();
+    animation.cancel();
+    auxAnims.forEach(a => a.cancel());
+    cleanup();
+    resizing.delete(element);
   };
 }
 
 /** Preserve the interpolated height when a live list changes during a transition. */
 export function animateResize(element: HTMLElement, update: () => void, autoAnchor = false) {
   const anchor = createUpperHalfScrollAnchor(element, autoAnchor);
-  const before = element.offsetHeight;
-  stop(element); update();
-  heightTransition(element, before, element.offsetHeight, () => {}, anchor);
+  stop(element);
+  const rect = element.getBoundingClientRect();
+  const before = rect.height > 0 ? rect.height : element.offsetHeight;
+  const snapshot = (!reduced() && before > 12) ? snapshotVisibleChildren(element) : null;
+  update();
+  const after = element.offsetHeight;
+  const portal = (snapshot && after < before - 12)
+    ? createDetachedShrinkPortal(element, snapshot, before)
+    : null;
+  heightTransition(element, before, after, () => {}, anchor, portal);
 }
 
 function disclosureState(details: HTMLDetailsElement) {
@@ -288,15 +461,20 @@ export function setExpanded(details: HTMLDetailsElement, expanded: boolean, prev
   );
 
   const childAnims: Animation[] = [];
+  const collapsing = toFrac < fromFrac;
   for (const child of Array.from(details.children)) {
     if (!(child instanceof HTMLElement) || child.tagName === 'SUMMARY' || !child.animate) continue;
-    childAnims.push(child.animate(
-      [
-        { opacity: fromFrac, transform: `translate3d(0, ${((1 - fromFrac) * -6).toFixed(2)}px, 0)` },
-        { opacity: toFrac, transform: `translate3d(0, ${((1 - toFrac) * -6).toFixed(2)}px, 0)` },
-      ],
-      timing,
-    ));
+    const keyframes: Keyframe[] = collapsing
+      ? [
+          { opacity: fromFrac, transform: `translate3d(0, ${((1 - fromFrac) * -6).toFixed(2)}px, 0)` },
+          { opacity: Number((fromFrac * 0.92).toFixed(3)), offset: 0.48 },
+          { opacity: toFrac, transform: `translate3d(0, ${((1 - toFrac) * -6).toFixed(2)}px, 0)`, offset: 1 },
+        ]
+      : [
+          { opacity: fromFrac, transform: `translate3d(0, ${((1 - fromFrac) * -6).toFixed(2)}px, 0)` },
+          { opacity: toFrac, transform: `translate3d(0, ${((1 - toFrac) * -6).toFixed(2)}px, 0)` },
+        ];
+    childAnims.push(child.animate(keyframes, timing));
   }
 
   const siblingAnims: Animation[] = [];

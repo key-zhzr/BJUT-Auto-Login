@@ -25,7 +25,10 @@ const { compareVersions } = await import('../src/update-utils.ts');
 const {
   getReleaseUpdate,
   loadGitHubReleases,
+  officialReleaseManifestUrl,
   releaseFromOfficialManifest,
+  selectCompatibleUpdate,
+  selectOfficialUpdate,
 } = await import('../src/update-source.ts');
 const {
   buildWechatPaymentRelayUrl,
@@ -148,7 +151,7 @@ assert.equal(syntheticRelease.assets[0].size, 0); // Legacy manifests need a hea
 const manifestAsset = syntheticRelease.assets[0];
 const fromSizedManifest = (asset) => releaseFromOfficialManifest({
   version: '0.1.6', platforms: {}, assets: [asset],
-}, { platform: 'android', arch: 'arm64', format: 'apk', currentVersion: '0.1.5' }).assets[0].size;
+}, { platform: 'android', arch: 'arm64', format: 'apk', currentVersion: '0.1.5' }).assets.find(item => item.name.endsWith('.apk'))?.size ?? 0;
 assert.equal(fromSizedManifest({ ...manifestAsset, size: 12_345_678 }), 12_345_678);
 assert.equal(fromSizedManifest({ ...manifestAsset, size: -1 }), 0);
 assert.equal(fromSizedManifest({ ...manifestAsset, size: '12345678' }), 0);
@@ -187,6 +190,38 @@ await assert.rejects(getReleaseUpdate(fixtures, installed, older, {
   ...officialManifest(installed.currentBuildTimestamp + 1), version: '0.1.5',
 }), /清单的版本与发布标签不一致/);
 console.log('Build timestamp regression cases passed');
+
+const previewTag = 'v0.1.6-pre.41.1';
+const latestAndroid = {
+  name: 'BJUT-Auto-Login_0.1.6-pre.41.1_Android_arm64.apk',
+  browser_download_url: `https://github.com/key-zhzr/BJUT-Auto-Login/releases/download/${previewTag}/BJUT-Auto-Login_0.1.6-pre.41.1_Android_arm64.apk`,
+  size: 1000,
+};
+const androidPreview = {
+  ...officialManifest(installed.currentBuildTimestamp + 1),
+  release_tag: previewTag,
+  prerelease: true,
+  assets: [latestAndroid],
+};
+const previewMac = { platform: 'macos', arch: 'arm64', format: 'dmg', currentVersion: '0.1.6' };
+const stableTag = 'v0.1.7';
+const stableMacAsset = {
+  name: 'BJUT-Auto-Login_0.1.7_macOS_arm64.dmg',
+  browser_download_url: `https://github.com/key-zhzr/BJUT-Auto-Login/releases/download/${stableTag}/BJUT-Auto-Login_0.1.7_macOS_arm64.dmg`,
+  size: 2000,
+};
+const stable = { version: '0.1.7', release_tag: stableTag, prerelease: false, assets: [stableMacAsset] };
+const readCandidate = async url => url === officialReleaseManifestUrl(previewTag) ? androidPreview : stable;
+const previewRelease = releaseFromOfficialManifest(androidPreview, installed);
+const stableRelease = releaseFromOfficialManifest(stable, previewMac);
+assert.equal(releaseFromOfficialManifest(androidPreview, previewMac).assets.length, 1, 'partial manifests cannot invent a matching install asset');
+assert.equal((await selectCompatibleUpdate([previewRelease, stableRelease], installed, true, readCandidate)).update.sameVersion, true);
+assert.equal(await selectCompatibleUpdate([previewRelease, stableRelease], installed, false, readCandidate), null);
+assert.equal((await selectCompatibleUpdate([previewRelease, stableRelease], previewMac, true, readCandidate)).release.tag_name, stableTag);
+assert.equal((await selectOfficialUpdate([previewTag], previewMac, true, readCandidate)).release.tag_name, stableTag);
+assert.equal(await getReleaseUpdate(previewRelease, { ...installed, currentBuildTimestamp: androidPreview.build_timestamp }, readCandidate), null);
+assert.throws(() => releaseFromOfficialManifest({ ...androidPreview, release_tag: 'v0.1.8-pre.41.1' }, installed));
+console.log('Partial pre-release and stable fallback regression cases passed');
 
 const paymentUrl = 'weixin://wap/pay?prepayid%3Dwx1234567890&package=123&noncestr=abc123&timestamp=1784697242&sign=BgAAyf6IiX7aEIMn';
 assert.equal(isTrustedWechatLaunchUrl(paymentUrl), true);

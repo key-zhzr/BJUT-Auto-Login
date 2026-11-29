@@ -291,7 +291,7 @@ async fn sample_account(
     drop(gate);
     let mut access =
         crate::billing::BillingAccess::saved(account.user.clone(), account.pass.clone());
-    if let Ok(vpn) = state.billing_webvpn.lock().await.session() {
+    if let Ok(vpn) = state.billing_webvpn.lock().await.session(&account.user) {
         access = access.via_webvpn(vpn);
     }
     let query = tokio::time::timeout(

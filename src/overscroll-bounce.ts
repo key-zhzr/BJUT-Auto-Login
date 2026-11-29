@@ -62,11 +62,14 @@ function canConsumeVerticalScroll(scroller: HTMLElement, dy: number): boolean {
 }
 
 function shouldIgnoreTarget(target: EventTarget | null): boolean {
+  if (document.body.classList.contains('keyboard-open') || document.documentElement.classList.contains('keyboard-open')) {
+    return true;
+  }
   if (document.querySelector('.custom-select.open')) {
     return true;
   }
   if (!(target instanceof Element)) return false;
-  if (target.closest('.switch, .drag-handle, .sortable-chosen, input[type="range"], canvas, .custom-select-options, .modal-overlay:not(.hidden), .billing-mobile-nav, #nav')) {
+  if (target.closest('.switch, .drag-handle, .sortable-chosen, input[type="range"], canvas, .custom-select-options, .modal-overlay:not(.hidden), .billing-mobile-nav, #nav, .logs-scrubber-track')) {
     return true;
   }
   return false;
@@ -166,7 +169,12 @@ export function setupOverscrollBounce(): { reset: () => void } {
     const clientHeight = mainEl.clientHeight;
     const scrollHeight = mainEl.scrollHeight;
     const maxScroll = Math.max(0, scrollHeight - clientHeight);
-    if (maxScroll <= EDGE_EPS || clientHeight <= 0 || mainEl.classList.contains('is-page-sliding')) {
+    if (
+      maxScroll <= EDGE_EPS
+      || clientHeight <= 0
+      || mainEl.classList.contains('is-page-sliding')
+      || document.getElementById('logs')?.classList.contains('active')
+    ) {
       hideIndicatorNow();
       return;
     }

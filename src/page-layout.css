@@ -94,30 +94,12 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
   }
 
   :root[data-theme] body.is-android #main-content.is-page-sliding > .page:not(#billing-center) {
-    contain: layout style paint;
-  }
-
-  :root[data-theme] body.is-android #main-content.is-page-sliding > .page > .page-header::after {
-    display: none;
-  }
-
-  :root[data-theme] body.is-android #main-content.is-page-sliding > .page > .page-header::before {
-    opacity: 1;
-    transition: none;
+    contain: layout style;
   }
 
   :root[data-theme] body.is-android #main-content.is-nav-settling > .page.active:not(#billing-center) {
     will-change: transform;
-    contain: layout style paint;
-  }
-
-  :root[data-theme] body.is-android #main-content.is-nav-settling > .page > .page-header::after {
-    display: none;
-  }
-
-  :root[data-theme] body.is-android #main-content.is-nav-settling > .page > .page-header::before {
-    opacity: 1;
-    transition: none;
+    contain: layout style;
   }
 
   :root[data-theme] body.is-android #main-content.is-page-slide-prep > .page:is(.page-slide-from-right, .page-slide-from-left, .page-slide-leave-left, .page-slide-leave-right),
@@ -226,9 +208,9 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
   background: transparent;
 }
 :root[data-theme] #main-content > #settings > .page-header {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: .25rem;
+  flex-direction: row;
+  align-items: center;
+  gap: .72rem;
 }
 /* Unscrolled opaque header veil fades solely via opacity so the scrolled
    gradient veil never interpolates mid-transition at scrollTop = 0. */
@@ -361,16 +343,16 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
 }
 @media(max-width:768px) {
   :root[data-theme] #main-content > .page > .page-header h1 { font-size: 1.6rem; }
-  :root[data-theme] #main-content > :is(#diagnostics, #logs) > .page-header {
+  :root[data-theme] #main-content > :is(#diagnostics, #logs, #accounts) > .page-header {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
     flex-wrap: nowrap;
   }
-  :root[data-theme] #main-content > :is(#diagnostics, #logs) > .page-header h1 {
+  :root[data-theme] #main-content > :is(#diagnostics, #logs, #accounts) > .page-header h1 {
     min-width: 0;
   }
-  :root[data-theme] #main-content > :is(#accounts, #billing-center) > .page-header { align-items:stretch; }
+  :root[data-theme] #main-content > #billing-center > .page-header { align-items: stretch; }
   :root[data-theme] :is(#diagnostics .diagnostics-actions, #logs .logs-actions) {
     width: auto;
     margin-left: auto;

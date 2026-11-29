@@ -26,7 +26,7 @@ fn changed(context: &Context) {
         "系统通知网络接口或路由发生变化，正在重新确认网络",
         "debug",
     );
-    crate::schedule_network_change_readiness(context.app.clone(), context.state.clone());
+    crate::schedule_network_change_readiness(context.app.clone(), context.state.clone(), false);
 }
 pub(crate) fn start(app: tauri::AppHandle, state: Arc<crate::AppState>) {
     let context = Context { app, state };

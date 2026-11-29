@@ -1,14 +1,10 @@
 import { isEditableElement, isTextSelectionAllowed } from './native-shell-guard';
 import { IS_ANDROID, readTextFromClipboard, writeTextToClipboard } from './platform';
+import type { AppLogEntry } from './models';
 
 export type AppPageId = 'dashboard' | 'billing-center' | 'accounts' | 'diagnostics' | 'logs' | 'settings';
 
-export interface ContextMenuLogEntry {
-  time: string;
-  module: string;
-  message: string;
-  type: 'info' | 'error' | 'success' | 'debug';
-}
+export type ContextMenuLogEntry = AppLogEntry;
 
 export interface DesktopContextMenuOptions {
   getActivePage: () => AppPageId | string;

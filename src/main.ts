@@ -23,6 +23,7 @@ import { setupOverscrollBounce } from './overscroll-bounce';
 
 let overscrollBounce: { reset: () => void } = { reset: () => {} };
 import { loginBillingWebVpn } from './billing-webvpn';
+import { LOG_LEVELS, logLevelAllows, recognizedLogLevel, type LogLevel } from './log-level';
 import { setupImageCaptchas } from './image-captcha';
 import { NetworkProgressView, type NetworkCheckProgress } from './network-progress-view';
 import './virtual-logs.css';
@@ -49,7 +50,7 @@ import {
   setOverflowTriggerActiveDot,
   type HeaderOverflowMenusController,
 } from './header-overflow-menu';
-import { VirtualLogsController, type VirtualLogsStateSummary } from './virtual-logs';
+import { parseRouterLogLines, VirtualLogsController, type VirtualLogsStateSummary } from './virtual-logs';
 import { setupNativeShellGuard } from './native-shell-guard';
 import { setupDesktopContextMenu } from './context-menu';
 import { syncWinuiFluentTokens } from './winui-fluent-tokens';
@@ -76,7 +77,7 @@ import { requestNetworkTrustApproval, showNetworkTrustListModal } from './networ
 import { applyConfiguredUiText, formatDashboardTimestamp, formatLocalDateTime, UI_TEXT } from './ui-text';
 import { SETTINGS_COPY } from './ui-copy/settings';
 import { formatBuildTimestamp, formatBytes, isBuildTimestamp, renderReleaseNotes, selectUpdateAsset } from './update-utils';
-import { getReleaseUpdate, loadGitHubReleases, releaseFromOfficialManifest } from './update-source';
+import { loadGitHubReleases, officialReleaseManifestUrl, releaseFromOfficialManifest, selectCompatibleUpdate, selectOfficialUpdate } from './update-source';
 import {
   buildWechatPaymentRelayUrl,
   createWechatPaymentRelaySession,
@@ -973,7 +974,7 @@ function syncConfigToRust(): Promise<void> {
     check_interval: parseInt(localStorage.getItem('bjut_check_interval') || '15', 10),
     check_interval_bg: parseInt(localStorage.getItem('bjut_check_interval_bg') || '60', 10),
     wifi_change_detect: localStorage.getItem('bjut_wifi_change_detect') !== 'false',
-    log_level: localStorage.getItem('bjut_log_level') || 'info',
+    log_level: recognizedLogLevel(localStorage.getItem('bjut_log_level')) ?? 'info',
     theme: normalizeAppTheme(localStorage.getItem('bjut_theme')),
     accent_color: normalizeAccentColor(localStorage.getItem('bjut_accent_color')),
     color_mode: normalizeAppearanceColorMode(localStorage.getItem('bjut_color_mode')),
@@ -1148,7 +1149,7 @@ async function loadConfigFromRust(): Promise<boolean> {
     settingColorMode.value = loadedColorMode;
     const settingMacosDock = document.getElementById('setting-macos-dock') as HTMLInputElement | null;
     if (settingMacosDock) settingMacosDock.checked = loadedMacosDockVisible;
-    settingLogLevel.value = config.log_level;
+    settingLogLevel.value = recognizedLogLevel(config.log_level) ?? 'info';
     settingAuthStack.value = localStorage.getItem('bjut_auth_stack') || 'auto';
     settingVpnCompatibility.value = localStorage.getItem('bjut_vpn_compatibility') || 'high';
     scheduleVpnMaximumRollback();
@@ -1495,17 +1496,6 @@ function getLogsScroller(): HTMLElement | null {
   return logsContent.closest<HTMLElement>('.logs-container') ?? logsContent.parentElement;
 }
 
-function shouldAcceptLogEntry(entry: Pick<AppLogEntry, 'module' | 'type'>): boolean {
-  const currentLevel = localStorage.getItem('bjut_log_level') || 'info';
-  if (currentLevel === 'error' && entry.type !== 'error') {
-    return false;
-  }
-  if (currentLevel === 'info' && entry.type === 'debug') {
-    return false;
-  }
-  return true;
-}
-
 let headerMenus: HeaderOverflowMenusController | null = null;
 let shellToastTimer: number | null = null;
 
@@ -1531,36 +1521,26 @@ function showShellToast(message: string) {
 }
 
 const virtualLogs = new VirtualLogsController({
-  shouldAcceptEntry: shouldAcceptLogEntry,
 });
 
 function syncLogHeaderIndicators(summary: VirtualLogsStateSummary = virtualLogs.getStateSummary()) {
-  headerMenus?.syncLogHeaderState();
+  headerMenus?.setLogFilterValues({
+    session: summary.activeSession,
+    level: summary.activeLevel,
+    activeModule: summary.activeModule,
+  });
+  headerMenus?.syncLogHeaderState({
+    query: summary.activeQuery,
+    session: summary.activeSession,
+    level: summary.activeLevel,
+    activeModule: summary.activeModule,
+  });
   setOverflowTriggerActiveDot('btn-logs-more', summary.hasActiveFilter);
   const searchToggle = document.getElementById('btn-toggle-log-search');
   if (searchToggle) {
     const searchActive = summary.hasActiveSearch || Boolean(summary.activeModule);
     searchToggle.classList.toggle('is-active', Boolean(headerMenus?.isLogSearchOpen()) || searchActive);
-    setOverflowTriggerActiveDot(searchToggle, searchActive);
-  }
-  const badge = document.getElementById('logs-filter-summary-badge');
-  if (badge && summary.activeModule) {
-    const extraCount = (summary.activeSession !== 'all' ? 1 : 0) + (summary.activeLevel !== 'all' ? 1 : 0);
-    badge.textContent = extraCount > 0 ? `${extraCount + 1} 项已选` : `模块: ${summary.activeModule}`;
-    badge.hidden = false;
-  }
-  if (summary.activeModule) {
-    queueMicrotask(() => {
-      const latest = virtualLogs.getStateSummary();
-      if (!latest.activeModule) return;
-      setOverflowTriggerActiveDot('btn-logs-more', latest.hasActiveFilter);
-      const badgeEl = document.getElementById('logs-filter-summary-badge');
-      if (badgeEl) {
-        const extra = (latest.activeSession !== 'all' ? 1 : 0) + (latest.activeLevel !== 'all' ? 1 : 0);
-        badgeEl.textContent = extra > 0 ? `${extra + 1} 项已选` : `模块: ${latest.activeModule}`;
-        badgeEl.hidden = false;
-      }
-    });
+    setOverflowTriggerActiveDot(searchToggle, !headerMenus?.isLogSearchOpen() && searchActive);
   }
 }
 
@@ -1903,8 +1883,7 @@ let settingUpdateChannel: CustomSelect;
 let settingVpnCompatibility: CustomSelect;
 let settingAuthStack: CustomSelect;
 let settingAndroidNotificationMode: CustomSelect;
-let logSessionFilter: CustomSelect;
-let logLevelFilter: CustomSelect;
+let routerLogsAvailable = false;
 let networkProfileProtocolSelect: CustomSelect;
 let networkProfileAccountSelect: CustomSelect;
 let billingAccountSelect: CustomSelect;
@@ -1942,7 +1921,6 @@ let billingCenterLoading = false;
 let billingViewGeneration = 0;
 let selectedBillingPackageId = '';
 let effectiveNextBillingPackageId = '';
-let effectiveNextBillingPackageName = '';
 let hasDistinctBillingPackageReservation = false;
 let billingAccountFollowsDefault = true;
 let rechargePayerFollowsBilling = true;
@@ -2077,11 +2055,10 @@ async function init() {
   settingColorMode = new CustomSelect('setting-color-mode');
   settingUpdateChannel = new CustomSelect('setting-update-channel');
   settingLogLevel = new CustomSelect('setting-log-level');
+  settingLogLevel.setOptions([...LOG_LEVELS]);
   settingVpnCompatibility = new CustomSelect('setting-vpn-compatibility');
   settingAuthStack = new CustomSelect('setting-auth-stack');
   settingAndroidNotificationMode = new CustomSelect('setting-android-notification-mode');
-  logSessionFilter = new CustomSelect('log-session-filter');
-  logLevelFilter = new CustomSelect('log-level-filter');
   networkProfileProtocolSelect = new CustomSelect('network-profile-protocol');
   networkProfileAccountSelect = new CustomSelect('network-profile-account');
   billingAccountSelect = new CustomSelect('billing-account-select');
@@ -2190,25 +2167,49 @@ async function init() {
       }
       syncLogHeaderIndicators(virtualLogs.getStateSummary());
     },
-    onLogFiltersToggle: () => {
-      syncLogHeaderIndicators(virtualLogs.getStateSummary());
+    onLogSessionChange: session => {
+      virtualLogs.setSession(session);
+    },
+    onLogLevelChange: level => {
+      virtualLogs.setLevel(level);
     },
   });
   virtualLogs.setup({
     logsContent,
     scroller: getLogsScroller(),
     scrollButton: btnScrollLogs,
+    scrubberTrack: document.getElementById('logs-scrubber-track'),
+    scrubberThumb: document.getElementById('logs-scrubber-thumb'),
+    scrubberTooltip: document.getElementById('logs-scrubber-tooltip'),
     searchInput: logSearch,
-    sessionFilter: logSessionFilter,
-    levelFilter: logLevelFilter,
     filterCountElement: logFilterCount,
     loadHistory: () => (window.__TAURI__ ? invoke<AppLogEntry[]>('get_logs') : Promise.resolve([])),
     onStateChange: summary => {
       syncLogHeaderIndicators(summary);
     },
-    onModuleFilter: () => {
-      headerMenus?.setLogSearchOpen(true, false);
+    onModuleFilter: moduleName => {
+      headerMenus?.setLogSearchOpen(Boolean(moduleName), false);
     },
+    onSourceChange: source => {
+      headerMenus?.setLogSourceMode(source, routerLogsAvailable);
+    },
+  });
+  document.getElementById('btn-clear-log-module')?.addEventListener('click', () => {
+    const activeMod = virtualLogs.getStateSummary().activeModule;
+    if (activeMod && logSearch.value.trim() === activeMod) {
+      logSearch.value = '';
+    }
+    virtualLogs.filterByModule('');
+    headerMenus?.syncLogHeaderState();
+  });
+  document.getElementById('btn-logs-source-toggle')?.addEventListener('click', () => {
+    if (!routerLogsAvailable) return;
+    const next = virtualLogs.getSourceMode() === 'router' ? 'local' : 'router';
+    virtualLogs.setSourceMode(next);
+    headerMenus?.setLogSourceMode(next, routerLogsAvailable);
+    if (next === 'router') {
+      void routerWorkbench?.refreshLogs();
+    }
   });
   syncLogHeaderIndicators(virtualLogs.getStateSummary());
   setupNativeShellGuard({
@@ -2319,7 +2320,7 @@ async function init() {
   settingTheme.value = normalizeAppTheme(localStorage.getItem('bjut_theme'));
   settingAccentColor.value = normalizeAccentColor(localStorage.getItem('bjut_accent_color'));
   settingColorMode.value = normalizeAppearanceColorMode(localStorage.getItem('bjut_color_mode'));
-  settingLogLevel.value = localStorage.getItem('bjut_log_level') || 'info';
+  settingLogLevel.value = recognizedLogLevel(localStorage.getItem('bjut_log_level')) ?? 'info';
   settingAuthStack.value = localStorage.getItem('bjut_auth_stack') || 'auto';
   settingVpnCompatibility.value = localStorage.getItem('bjut_vpn_compatibility') || 'high';
   settingUpdateChannel.value = localStorage.getItem('bjut_update_channel') || 'release';
@@ -2353,7 +2354,31 @@ async function init() {
   setRouterBillingDataListener(data => {
     if (getBillingSource() === 'router') renderBillingCenterData(data);
   });
-  routerWorkbench = setupRouterControl(() => accountsCache, message => log('路由协作', message), customConfirm);
+  routerWorkbench = setupRouterControl(
+    () => accountsCache,
+    message => log('路由协作', message),
+    customConfirm,
+    {
+      onLogsAvailabilityChange: available => {
+        routerLogsAvailable = available;
+        if (!available && virtualLogs.getSourceMode() === 'router') {
+          virtualLogs.setSourceMode('local');
+        }
+        headerMenus?.setLogSourceMode(virtualLogs.getSourceMode(), available);
+      },
+      onRouterLogsUpdated: (text, err) => {
+        const entries = err
+          ? [{
+            time: new Date().toLocaleTimeString(),
+            module: '路由器',
+            message: err,
+            type: 'error' as const,
+          }]
+          : parseRouterLogLines(text);
+        virtualLogs.setRouterEntries(entries);
+      },
+    },
+  );
   setupEventListeners();
   setupTrayPreferences(syncConfigToRust);
   setupDeviceUsage(syncConfigToRust);
@@ -2867,15 +2892,20 @@ function setupEventDrivenNetworkDetection() {
       void invoke('notify_network_change', { source });
     }, 500);
   };
-  window.addEventListener('online', () => notify('浏览器 online'));
-  window.addEventListener('offline', () => notify('浏览器 offline'));
-  const connection = navigator.connection;
-  connection?.addEventListener?.('change', () => notify('系统连接属性'));
-  window.__nativeNetworkChanged = (source = 'Android NetworkCallback') => notify(source);
+  const browserEvent = (source: string) => {
+    if (window.AndroidBridge?.observeNetworkChange) window.AndroidBridge.observeNetworkChange();
+    else notify(source);
+  };
+  window.addEventListener('online', () => browserEvent('浏览器 online'));
+  window.addEventListener('offline', () => browserEvent('浏览器 offline'));
+  if (!IS_ANDROID) navigator.connection?.addEventListener?.('change', () => notify('系统连接属性'));
+  window.__nativeNetworkChanged = (source = 'Android NetworkCallback') => {
+    if (window.__TAURI__) void invoke('notify_network_change', { source, addressSettled: true });
+  };
   window.__nativeNotificationAction = async (action: 'check' | 'pause' | 'resume') => {
     if (!window.__TAURI__) return;
     if (action === 'check') {
-      await invoke('notify_network_change', { source: 'Android 常驻通知' });
+      await invoke('trigger_manual_check');
     } else {
       await invoke('set_auto_login_pause', { minutes: action === 'pause' ? 60 : 0 });
     }
@@ -3479,6 +3509,7 @@ function activatePage(target: string, navTarget = target) {
     } else {
       restoredScrollTop = restoreViewScrollPosition(getViewScrollKey(resolvedTarget), prevScrollTop);
     }
+    window.dispatchEvent(new Event('bjut-page-scroll-sync'));
   }
 
   if (shouldSlide && prevPageEl && nextPageEl && mainEl) {
@@ -3489,6 +3520,11 @@ function activatePage(target: string, navTarget = target) {
     prevPageEl.style.setProperty('--leave-left', `${leaveLeft}px`);
     prevPageEl.style.setProperty('--leave-width', `${leaveWidth}px`);
     prevPageEl.style.setProperty('--leave-header-offset', `${leaveHeaderOffset}px`);
+    if (prevPageId === 'logs') {
+      prevPageEl.style.setProperty('--leave-height', `${prevPageEl.getBoundingClientRect().height}px`);
+    } else {
+      prevPageEl.style.removeProperty('--leave-height');
+    }
     prevPageEl.inert = true;
     prevPageEl.classList.add(forward ? 'page-slide-leave-left' : 'page-slide-leave-right');
     nextPageEl.classList.add(forward ? 'page-slide-from-right' : 'page-slide-from-left');
@@ -3556,6 +3592,7 @@ function activatePage(target: string, navTarget = target) {
     runAfterPageSlide(() => {
       if (document.getElementById('logs')?.classList.contains('active')) {
         virtualLogs.syncScrollButton(true);
+        virtualLogs.syncScrubber();
       }
     });
   }
@@ -4189,6 +4226,22 @@ function setupEventListeners() {
 
   btnExportLogs.addEventListener('click', async () => {
     try {
+      if (virtualLogs.getSourceMode() === 'router') {
+        const routerText = (virtualLogs.formatFilteredLogsText() || routerWorkbench?.logText() || '').trim();
+        if (!routerText) {
+          await customAlert('当前没有可导出的路由器日志。');
+          return;
+        }
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const blob = new Blob([routerText], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `BJUT-AL-router-logs-${stamp}.log`;
+        anchor.click();
+        URL.revokeObjectURL(url);
+        return;
+      }
       const androidBridge = window.AndroidBridge;
       if (window.__TAURI__ && androidBridge?.exportLogs) {
         const launched = Boolean(androidBridge.exportLogs());
@@ -4556,56 +4609,32 @@ function setupEventListeners() {
         }
         const target = await invoke<UpdateTarget>('get_update_target');
         const readManifest = (url: string) => invoke<OfficialUpdateManifest>('fetch_official_update_manifest', { url });
-        let manifest: OfficialUpdateManifest | undefined;
-        let releases: GitHubRelease[];
+        const includePrereleases = channel !== 'release';
+        let candidate;
         try {
-          const loaded = await loadGitHubReleases(10);
-          releases = loaded.releases;
+          const loaded = await loadGitHubReleases(20);
           if (loaded.warning) log('系统', loaded.warning, 'info');
+          candidate = await selectCompatibleUpdate(loaded.releases, target, includePrereleases, readManifest);
+          if (!candidate && !loaded.releases.some(release => !release.draft && !release.prerelease && selectUpdateAsset(release.assets, target))) {
+            candidate = await selectOfficialUpdate([], target, false, readManifest);
+          }
         } catch (apiError) {
-          const manifestUrl = channel === 'release'
-            ? 'https://github.com/key-zhzr/BJUT-Auto-Login/releases/latest/download/latest.json'
-            : `https://github.com/key-zhzr/BJUT-Auto-Login/releases/download/${encodeURIComponent(
-              await invoke<string>('fetch_latest_official_release_tag'),
-            )}/latest.json`;
-          manifest = await readManifest(manifestUrl);
-          releases = [releaseFromOfficialManifest(manifest, target)];
+          const tags = includePrereleases
+            ? await invoke<string[]>('fetch_official_release_tags').catch(() => [])
+            : [];
+          candidate = await selectOfficialUpdate(tags, target, includePrereleases, readManifest);
           log(
             '系统',
             `${String(apiError)}；已改用 GitHub 官方发布订阅和签名更新清单`,
             'info',
           );
         }
-        if (!Array.isArray(releases) || releases.length === 0) {
-          await customAlert('暂无更新版本发布');
-          log('系统', '检查更新完毕 (暂无发布版本)');
+        if (!candidate) {
+          await customAlert(`当前通道没有适用于此设备的更新。已安装 v${target.currentVersion}。`);
+          log('系统', `检查更新完毕，未找到适用于 ${target.platform}/${target.arch} 的新构建`);
           return;
         }
-
-        const targetReleases = releases.filter(release => !release.draft && (channel !== 'release' || !release.prerelease));
-        if (targetReleases.length === 0) {
-          await customAlert('暂无符合当前通道的更新版本');
-          log('系统', '检查更新完毕 (当前通道暂无新版本)');
-          return;
-        }
-
-        const latestRelease = targetReleases[0];
-        const update = await getReleaseUpdate(latestRelease, target, readManifest, manifest);
-        if (!update) {
-          await customAlert(`当前已是最新版本 (v${target.currentVersion})！`);
-          log('系统', `检查更新完毕，当前版本 v${target.currentVersion} 已是最新`);
-          return;
-        }
-
-        const asset = selectUpdateAsset(latestRelease.assets, target);
-        if (!asset) {
-          log('系统', `版本 ${latestRelease.tag_name} 未提供 ${target.platform}/${target.arch}/${target.format} 安装包`, 'error');
-          await customAlert(
-            `发现 ${latestRelease.tag_name}，但该版本没有适用于当前设备（${target.platform}/${target.arch}/${target.format}）的安装包。`,
-            '没有匹配的安装包',
-          );
-          return;
-        }
+        const { release: latestRelease, asset, update } = candidate;
         const signedManifest = latestRelease.assets.find(item => item.name === 'latest.json');
         if (target.platform !== 'android' && !signedManifest) {
           log('系统', `版本 ${latestRelease.tag_name} 缺少 Tauri 签名更新清单`, 'error');
@@ -4667,13 +4696,13 @@ function setupEventListeners() {
         if (!window.__TAURI__) throw new Error('仅应用内支持识别当前设备安装包');
         const target = await invoke<UpdateTarget>('get_update_target');
         const currentTag = target.currentVersion.replace(/^v/i, '');
-        const manifestUrl = `https://github.com/key-zhzr/BJUT-Auto-Login/releases/download/v${encodeURIComponent(currentTag)}/latest.json`;
+        const manifestUrl = officialReleaseManifestUrl(currentTag);
         const manifest = await invoke<OfficialUpdateManifest>('fetch_official_update_manifest', {
           url: manifestUrl,
         });
         const release = releaseFromOfficialManifest(manifest, target);
-        if (release.tag_name.replace(/^v/i, '') !== currentTag) {
-          throw new Error(`官方更新清单版本 ${release.tag_name} 与当前版本 v${currentTag} 不一致`);
+        if (manifest.version.replace(/^v/i, '') !== currentTag) {
+          throw new Error(`官方更新清单版本 ${manifest.version} 与当前版本 v${currentTag} 不一致`);
         }
         const asset = selectUpdateAsset(release.assets, target);
         if (!asset) {
@@ -5379,12 +5408,14 @@ function setupEventListeners() {
 }
 
 // Logging
-function log(module: string, message: string, type: 'info' | 'error' | 'success' | 'debug' = 'info') {
+function log(module: string, message: string, type: LogLevel | 'success' = 'info') {
   if (window.__TAURI__) {
     invoke('log_from_js', { module, message, logType: type }).catch(() => {});
     return;
   }
-  virtualLogs.append({ module, message, type });
+  if (logLevelAllows(localStorage.getItem('bjut_log_level'), type)) {
+    virtualLogs.append({ module, message, type });
+  }
 }
 
 // Accounts
@@ -6349,9 +6380,14 @@ function billingPackageOptionIsCurrent(
   option: BillingPackageOption,
   service: BillingServiceState,
 ): boolean {
-  return option.id === service.currentPackageId
-    || (!service.currentPackageId
-      && normalizedPackageName(option.name) === normalizedPackageName(service.currentPackage));
+  return option.id === (service.currentPackageId || uniquelyNamedBillingPackage(service, service.currentPackage)?.id);
+}
+
+function uniquelyNamedBillingPackage(service: BillingServiceState, name: string | null | undefined) {
+  const key = normalizedPackageName(name);
+  if (!key) return undefined;
+  const matches = service.packageOptions.filter(option => normalizedPackageName(option.name) === key);
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function updateBillingPackageActionButton() {
@@ -6383,32 +6419,18 @@ function renderBillingService(data: BillingCenterData) {
   btnBillingReopenNow.disabled = !service.canReopenNow;
   btnBillingConsumeLimit.disabled = false;
 
-  const currentName = service.currentPackage || '';
-  const currentId = service.currentPackageId || '';
-  const scheduledName = service.scheduledPackage || '';
-  const scheduledId = service.scheduledPackageId || '';
-  const scheduledMatchesCurrent = service.packageScheduled && (
-    (Boolean(scheduledId) && Boolean(currentId) && scheduledId === currentId)
-    || (Boolean(normalizedPackageName(scheduledName))
-      && Boolean(normalizedPackageName(currentName))
-      && normalizedPackageName(scheduledName) === normalizedPackageName(currentName))
-  );
+  const currentId = service.currentPackageId || uniquelyNamedBillingPackage(service, service.currentPackage)?.id || '';
+  const scheduledId = service.scheduledPackageId || uniquelyNamedBillingPackage(service, service.scheduledPackage)?.id || '';
+  const scheduledMatchesCurrent = Boolean(currentId) && currentId === scheduledId;
   const hasDistinctReservation = service.packageScheduled && !scheduledMatchesCurrent;
   hasDistinctBillingPackageReservation = hasDistinctReservation;
-  effectiveNextBillingPackageName = hasDistinctReservation
-    ? scheduledName
-    : currentName;
-  const nextOption = service.packageOptions.find(option => (
-    (Boolean(scheduledId) && option.id === scheduledId)
-    || (Boolean(normalizedPackageName(effectiveNextBillingPackageName))
-      && normalizedPackageName(option.name) === normalizedPackageName(effectiveNextBillingPackageName))
-  ));
-  effectiveNextBillingPackageId = hasDistinctReservation
-    ? (scheduledId || nextOption?.id || '')
-    : currentId;
+  effectiveNextBillingPackageId = hasDistinctReservation ? scheduledId : currentId;
   selectedBillingPackageId = effectiveNextBillingPackageId;
   btnBillingCancelPackage.hidden = !hasDistinctReservation;
   btnBillingCancelPackage.disabled = !hasDistinctReservation;
+  if (hasDistinctReservation && !scheduledId && service.scheduledPackage) {
+    billingServiceReason.textContent += ` 下期预约：${service.scheduledPackage}。`;
+  }
 
   if (service.packageOptions.length === 0) {
     billingPackageOptions.replaceChildren(createBillingEmpty('当前没有可预约套餐'));
@@ -6421,9 +6443,7 @@ function renderBillingService(data: BillingCenterData) {
       button.className = 'billing-package-option';
       button.dataset.packageId = option.id;
       const isCurrent = billingPackageOptionIsCurrent(option, service);
-      const isNext = effectiveNextBillingPackageId
-        ? option.id === effectiveNextBillingPackageId
-        : normalizedPackageName(option.name) === normalizedPackageName(effectiveNextBillingPackageName);
+      const isNext = option.id === effectiveNextBillingPackageId;
       button.classList.toggle('selected', isNext);
       button.setAttribute('aria-pressed', String(isNext));
       const name = document.createElement('strong');
@@ -6564,7 +6584,6 @@ function resetBillingCenterForSelectedAccount() {
   btnBillingPackage.disabled = true;
   selectedBillingPackageId = '';
   effectiveNextBillingPackageId = '';
-  effectiveNextBillingPackageName = '';
   hasDistinctBillingPackageReservation = false;
   btnBillingPackage.textContent = '确认预约套餐';
   btnBillingCancelPackage.hidden = true;
@@ -6976,20 +6995,6 @@ function parseBillingTenThousandths(value: string): number | null {
   return negative ? -scaled : scaled;
 }
 
-function packageMonthlyFeeTenThousandths(
-  packageName: string | null | undefined,
-  packageDescription: string | null | undefined,
-): number | null {
-  const name = (packageName || '').trim();
-  const description = (packageDescription || '').trim();
-  const nameMatch = name.match(/(\d+(?:\.\d{1,2})?)\s*元(?:套餐|资费)/);
-  const descriptionMatch = description.match(/每月\s*(\d+(?:\.\d{1,2})?)\s*元/);
-  const explicit = nameMatch?.[1] || descriptionMatch?.[1];
-  if (explicit) return parseBillingTenThousandths(explicit);
-  if (/免费/.test(`${name} ${description}`) && /套餐|每月/.test(`${name} ${description}`)) return 0;
-  return null;
-}
-
 function selectedRechargeTargetAccount(): string {
   return billingRechargeTargetAccountSelect.value === '__custom__'
     ? billingRechargeAccount.value.trim()
@@ -7006,21 +7011,12 @@ function topUpPackageSuggestion(): {
   const payer = selectedRechargePayerAccount();
   const target = selectedRechargeTargetAccount();
   if (payer !== portalInfo.account || target !== portalInfo.account) return null;
-  if (billingCenterData && billingCenterData.account !== portalInfo.account) return null;
-
-  const packageName = effectiveNextBillingPackageName
-    || billingCenterData?.service.currentPackage
-    || portalInfo.package
-    || '';
-  const packageOption = billingCenterData?.service.packageOptions.find(option =>
-    option.id === effectiveNextBillingPackageId
-    || normalizedPackageName(option.name) === normalizedPackageName(packageName));
-  const fee = packageMonthlyFeeTenThousandths(
-    packageName,
-    packageOption?.description || billingCenterData?.service.packageDetail || portalInfo.packageDetail,
-  );
+  if (billingCenterData?.account !== portalInfo.account) return null;
+  const service = billingCenterData.service;
+  const packageName = (service.packageScheduled ? service.scheduledPackage : service.currentPackage) || '';
+  const fee = service.renewalMonthlyFeeTenThousandths;
   const balance = parseBillingTenThousandths(portalInfo.balance);
-  if (fee === null || balance === null) return null;
+  if (typeof fee !== 'number' || !Number.isSafeInteger(fee) || fee < 0 || balance === null) return null;
   const shortfall = fee - balance;
   if (shortfall <= 0) return { amount: '0.00', packageName, alreadyCovered: true };
   const cents = Math.floor((shortfall + 99) / 100);

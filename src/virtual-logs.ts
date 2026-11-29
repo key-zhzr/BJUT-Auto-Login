@@ -1,10 +1,12 @@
 import type { AppLogEntry } from './models.ts';
+import { logLevelFilter, recognizedLogLevel, type LogLevelFilter } from './log-level.ts';
 
 export type { AppLogEntry };
 
 export type LogLevelType = AppLogEntry['type'];
 export type LogSessionFilter = 'all' | 'current';
-export type LogLevelFilter = 'all' | LogLevelType;
+export type { LogLevelFilter };
+export type LogSourceMode = 'local' | 'router';
 
 export const SESSION_START_MARKER = '=== SESSION START ===';
 export const DEFAULT_MAX_LOG_ENTRIES = 5000;
@@ -14,6 +16,7 @@ export const DEFAULT_PIN_THRESHOLD_PX = 48;
 export const DEFAULT_SCROLL_FAB_THRESHOLD_PX = 64;
 
 const MIN_ROW_HEIGHT_PX = 20;
+const MIN_SCRUBBER_THUMB_PX = 36;
 const DEFAULT_CONTENT_WIDTH_PX = 680;
 const RING_COMPACT_THRESHOLD = 2048;
 
@@ -46,6 +49,7 @@ export interface VirtualLogsStateSummary {
   activeModule: string;
   pinnedToBottom: boolean;
   distanceFromBottom: number;
+  sourceMode?: LogSourceMode;
 }
 
 export interface SelectControlLike {
@@ -69,6 +73,9 @@ export interface VirtualLogsSetupOptions extends VirtualLogsModelOptions {
   logsContent?: HTMLElement | null;
   scroller?: HTMLElement | null;
   scrollButton?: HTMLElement | null;
+  scrubberTrack?: HTMLElement | null;
+  scrubberThumb?: HTMLElement | null;
+  scrubberTooltip?: HTMLElement | null;
   searchInput?: HTMLInputElement | null;
   sessionFilter?: SelectControlLike | HTMLSelectElement | null;
   levelFilter?: SelectControlLike | HTMLSelectElement | null;
@@ -80,13 +87,15 @@ export interface VirtualLogsSetupOptions extends VirtualLogsModelOptions {
   showScrollButtonThresholdPx?: number;
   onStateChange?: (summary: VirtualLogsStateSummary) => void;
   onModuleFilter?: (module: string) => void;
+  onSourceChange?: (source: LogSourceMode) => void;
 }
 
 export interface AppendLogInput {
   time?: string;
   module: string;
   message: string;
-  type: LogLevelType;
+  type: string;
+  outcome?: 'success';
 }
 
 interface RowHeightMetrics {
@@ -106,11 +115,15 @@ const DEFAULT_ROW_METRICS: RowHeightMetrics = {
 };
 
 function normalizeLogInput(entry: AppendLogInput): AppLogEntry {
+  const type = recognizedLogLevel(entry.type) ?? 'info';
+  const outcome = type === 'info' && (entry.outcome === 'success' || ['success', 'info:success'].includes(entry.type.trim().toLowerCase()))
+    ? 'success' : undefined;
   return {
     time: entry.time || new Date().toLocaleString(),
     module: entry.module,
     message: entry.message,
-    type: entry.type,
+    type,
+    outcome,
   };
 }
 
@@ -125,6 +138,7 @@ function indexLogEntry(entry: AppLogEntry, id: number): IndexedLogEntry {
     module: entry.module,
     message: entry.message,
     type: entry.type,
+    outcome: entry.outcome,
     searchText: `${entry.time} ${entry.module} ${entry.message}`.toLowerCase(),
     moduleLower: entry.module.toLowerCase(),
     isSessionStart,
@@ -136,7 +150,8 @@ function entriesBoundaryEqual(a: AppLogEntry, b: AppLogEntry): boolean {
   return a.time === b.time
     && a.module === b.module
     && a.message === b.message
-    && a.type === b.type;
+    && a.type === b.type
+    && a.outcome === b.outcome;
 }
 
 /**
@@ -539,7 +554,7 @@ export class VirtualLogModel {
     let task!: Promise<boolean>;
     task = (async (): Promise<boolean> => {
       try {
-        const initialLogs = await loader();
+        const initialLogs = (await loader()).map(normalizeLogInput);
         if (this.clearedEpoch !== startEpoch) {
           return false;
         }
@@ -640,7 +655,8 @@ export class VirtualLogModel {
     const lines = new Array<string>(this.filteredEntries.length);
     for (let i = 0; i < this.filteredEntries.length; i += 1) {
       const item = this.filteredEntries[i];
-      lines[i] = `[${item.time}] [${item.module}] ${item.displayMessage}`;
+      const level = item.outcome === 'success' ? 'info:success' : item.type;
+      lines[i] = `[${item.time}] [${level}] [${item.module}] ${item.displayMessage}`;
     }
     return lines.join('\n');
   }
@@ -742,6 +758,11 @@ export class VirtualLogModel {
     };
   }
 
+  getEntryAtOffset(offsetPx: number, contentWidthPx: number): IndexedLogEntry | null {
+    const anchor = this.getAnchorForScrollTop(offsetPx, contentWidthPx);
+    return anchor ? (this.filteredEntries[anchor.index] ?? null) : null;
+  }
+
   getScrollTopForAnchor(
     anchor: { index: number; offset: number },
     contentWidthPx: number,
@@ -776,28 +797,133 @@ function normalizeSessionValue(value: string | undefined | null): LogSessionFilt
   return value === 'current' ? 'current' : 'all';
 }
 
-function normalizeLevelValue(value: string | undefined | null): LogLevelFilter {
-  if (value === 'error' || value === 'success' || value === 'info' || value === 'debug') {
-    return value;
+export function formatScrubberTimestamp(rawTime: string): string {
+  const trimmed = rawTime.trim();
+  if (!trimmed) return '--:--:--';
+  const normalized = trimmed
+    .replace(/^(\d{4})[/.](\d{1,2})[/.](\d{1,2})/, (_, y: string, m: string, d: string) =>
+      `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`)
+    .replace('T', ' ')
+    .replace(/(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/, '');
+  const ymdHms = normalized.match(/\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}:\d{2}/);
+  if (ymdHms) return ymdHms[0];
+  const hms = normalized.match(/\d{1,2}:\d{2}:\d{2}/);
+  return hms ? normalized : trimmed;
+}
+
+const SYSLOG_MONTHS: Record<string, string> = {
+  Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06',
+  Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12',
+};
+
+function inferRouterLogLevel(line: string, module: string): string {
+  const text = `${module} ${line}`.toLowerCase();
+  if (/\b(error|err|fail|failed|fatal|crit|alert|emerg|timeout|timed out)\b/.test(text) || /失败|错误|异常|超时/.test(text)) {
+    return 'error';
   }
-  return 'all';
+  if (/\b(debug|trace)\b/.test(text)) {
+    return 'debug';
+  }
+  if (/\b(warn|warning)\b/.test(text) || /警告|告警/.test(text)) {
+    return 'warning';
+  }
+  if (/\b(success|connected|online|logged in|authenticated|ready|ok)\b/.test(text) || /成功|已连接|上线|已登录/.test(text)) {
+    return 'success';
+  }
+  return 'info';
+}
+
+export function parseRouterLogLines(text: string): AppLogEntry[] {
+  const lines = text.split(/\r?\n/);
+  const entries: AppLogEntry[] = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+
+    let time = '';
+    let module = '路由器';
+    let message = line;
+
+    const bracketIso = line.match(
+      /^\[(\d{4}[-/]\d{1,2}[-/]\d{1,2}[T\s]\d{1,2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\]\s*(?:\[([^\]]+)\]\s*)?(.*)$/,
+    );
+    if (bracketIso) {
+      time = formatScrubberTimestamp(bracketIso[1]);
+      module = (bracketIso[2] || '路由器').trim();
+      message = (bracketIso[3] || '').trim() || line;
+    } else {
+      const bareIso = line.match(
+        /^(\d{4}[-/]\d{1,2}[-/]\d{1,2}[T\s]\d{1,2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\s+(?:\[([^\]]+)\]\s*)?(.*)$/,
+      );
+      if (bareIso) {
+        time = formatScrubberTimestamp(bareIso[1]);
+        module = (bareIso[2] || '路由器').trim();
+        message = (bareIso[3] || '').trim() || line;
+      } else {
+        const syslogFull = line.match(
+          /^(?:[A-Z][a-z]{2}\s+)?([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}:\d{2}:\d{2})(?:\s+(\d{4}))?(?:\s+\S+)?\s+([A-Za-z0-9_.-]+)(?:\[\d+\])?:\s*(.*)$/,
+        );
+        if (syslogFull) {
+          const mon = SYSLOG_MONTHS[syslogFull[1]] || '01';
+          const day = syslogFull[2].padStart(2, '0');
+          const year = syslogFull[4] || String(new Date().getFullYear());
+          time = `${year}-${mon}-${day} ${syslogFull[3]}`;
+          module = syslogFull[5];
+          message = (syslogFull[6] || '').trim() || line;
+        } else {
+          const shortBracket = line.match(/^\[([^\]]+)\]\s*(?:\[([^\]]+)\]\s*)?(.*)$/);
+          if (shortBracket) {
+            time = formatScrubberTimestamp(shortBracket[1]);
+            module = (shortBracket[2] || '路由器').trim();
+            message = (shortBracket[3] || '').trim() || line;
+          }
+        }
+      }
+    }
+
+    const syslogSeverity = line.match(/\b[a-z][a-z0-9]*\.(\w+)\s+(?=[\w.-]+(?:\[\d+\])?:)/i)?.[1];
+    const taggedSeverity = message.match(/^\[([a-z:]+)\]\s+/i)?.[1];
+    const explicit = recognizedLogLevel(syslogSeverity) ? syslogSeverity : recognizedLogLevel(taggedSeverity) ? taggedSeverity : undefined;
+    if (taggedSeverity && recognizedLogLevel(taggedSeverity)) message = message.replace(/^\[[^\]]+\]\s+/, '');
+    const inferred = inferRouterLogLevel(message, module);
+    const type = explicit ?? inferred;
+    entries.push(normalizeLogInput({
+      time: time || '--:--:--',
+      module,
+      message,
+      type,
+      outcome: inferred === 'success' ? 'success' : undefined,
+    }));
+  }
+  return entries;
 }
 
 /**
  * Cross-platform DOM virtual list controller for `#logs`.
  * Works on Desktop (macOS/Windows/Linux) and Android WebView with:
  * - 5,000-entry O(1) ring cache + pre-indexed filtering + 120ms debounced search
+ * - Dual local + router log models in one full-screen viewport
  * - Race-free single-flight lazy loading + live event boundary merge + clear() guard
  * - Variable-height virtual DOM spacers + ResizeObserver measurement + zero-jitter anchoring
+ * - Padding-aware header/bottom-dock scroll boundaries + interactive timestamp scrubber
  * - Coalesced RAF batch rendering + sticky bottom auto-scroll + floating `#btn-scroll-logs` capsule
  */
 export class VirtualLogsController {
-  private readonly model: VirtualLogModel;
+  private readonly localModel: VirtualLogModel;
+  private readonly routerModel: VirtualLogModel;
   private options: VirtualLogsSetupOptions;
+  private sourceMode: LogSourceMode = 'local';
+  private sourceScrollState: Record<LogSourceMode, { scrollTop: number; pinnedToBottom: boolean; initialized: boolean }> = {
+    local: { scrollTop: 0, pinnedToBottom: true, initialized: false },
+    router: { scrollTop: 0, pinnedToBottom: true, initialized: false },
+  };
 
   private logsContent: HTMLElement | null = null;
   private scroller: HTMLElement | null = null;
   private scrollButton: HTMLElement | null = null;
+  private scrubberTrack: HTMLElement | null = null;
+  private scrubberThumb: HTMLElement | null = null;
+  private scrubberTooltip: HTMLElement | null = null;
   private searchInput: HTMLInputElement | null = null;
   private sessionFilter: SelectControlLike | HTMLSelectElement | null = null;
   private levelFilter: SelectControlLike | HTMLSelectElement | null = null;
@@ -821,11 +947,22 @@ export class VirtualLogsController {
   private lastObservedScrollTop = 0;
   private lastContentWidth = DEFAULT_CONTENT_WIDTH_PX;
   private lastViewportHeight = 520;
+  private lastPaddingTop = 0;
+  private lastPaddingBottom = 0;
+  private lastClearanceKey = '';
   private lastUserScrollIntentAt = 0;
   private programmaticScrollUntil = 0;
   private lastRenderedSignature = '';
   private lastRangeStart = 0;
   private lastRangeEnd = -1;
+
+  private isScrubbing = false;
+  private scrubberPointerId: number | null = null;
+  private scrubberGrabOffset = 0;
+  private scrubberThumbTop = 0;
+  private scrubberThumbHeight = MIN_SCRUBBER_THUMB_PX;
+  private scrollIdleTimer: number | null = null;
+  private tooltipHideTimer: number | null = null;
 
   private renderFrame: number | null = null;
   private scrollSyncFrame: number | null = null;
@@ -841,14 +978,25 @@ export class VirtualLogsController {
 
   constructor(options: VirtualLogsSetupOptions = {}) {
     this.options = { ...options };
-    this.model = new VirtualLogModel({
+    this.localModel = new VirtualLogModel({
       maxEntries: options.maxEntries,
       shouldAcceptEntry: options.shouldAcceptEntry,
+    });
+    this.routerModel = new VirtualLogModel({
+      maxEntries: options.maxEntries,
     });
     this.searchDebounceMs = options.searchDebounceMs ?? DEFAULT_SEARCH_DEBOUNCE_MS;
     this.overscan = options.overscan ?? DEFAULT_VIRTUAL_OVERSCAN;
     this.pinThresholdPx = options.pinThresholdPx ?? DEFAULT_PIN_THRESHOLD_PX;
     this.showScrollButtonThresholdPx = options.showScrollButtonThresholdPx ?? DEFAULT_SCROLL_FAB_THRESHOLD_PX;
+  }
+
+  private get model(): VirtualLogModel {
+    return this.sourceMode === 'router' ? this.routerModel : this.localModel;
+  }
+
+  getSourceMode(): LogSourceMode {
+    return this.sourceMode;
   }
 
   setup(options: VirtualLogsSetupOptions = {}): void {
@@ -867,26 +1015,35 @@ export class VirtualLogsController {
       ?? this.logsContent?.parentElement
       ?? null;
     this.scrollButton = this.options.scrollButton ?? doc?.getElementById('btn-scroll-logs') ?? null;
+    this.scrubberTrack = this.options.scrubberTrack ?? doc?.getElementById('logs-scrubber-track') ?? null;
+    this.scrubberThumb = this.options.scrubberThumb ?? doc?.getElementById('logs-scrubber-thumb') ?? null;
+    this.scrubberTooltip = this.options.scrubberTooltip ?? doc?.getElementById('logs-scrubber-tooltip') ?? null;
     this.searchInput = this.options.searchInput ?? (doc?.getElementById('log-search') as HTMLInputElement | null) ?? null;
     this.sessionFilter = this.options.sessionFilter ?? null;
     this.levelFilter = this.options.levelFilter ?? null;
     this.filterCountElement = this.options.filterCountElement ?? doc?.getElementById('log-filter-count') ?? null;
 
     if (this.searchInput) {
-      this.model.setQuery(this.searchInput.value || '');
+      const q = this.searchInput.value || '';
+      this.localModel.setQuery(q);
+      this.routerModel.setQuery(q);
     }
     if (this.sessionFilter) {
-      this.model.setSession(normalizeSessionValue(this.sessionFilter.value));
+      this.localModel.setSession(normalizeSessionValue(this.sessionFilter.value));
     }
     if (this.levelFilter) {
-      this.model.setLevel(normalizeLevelValue(this.levelFilter.value));
+      const lvl = logLevelFilter(this.levelFilter.value);
+      this.localModel.setLevel(lvl);
+      this.routerModel.setLevel(lvl);
     }
 
     this.bindEvents();
+    this.syncClearanceMetrics();
     this.readRowTypographyMetrics();
     this.updateViewportMetrics();
     this.updateCountBadge();
     this.syncScrollButton(true);
+    this.syncScrubber();
     this.notifyStateChange();
 
     if (this.active) {
@@ -931,6 +1088,58 @@ export class VirtualLogsController {
     }
   }
 
+  private getContentPadding(): { top: number; bottom: number } {
+    if (!this.logsContent || typeof getComputedStyle !== 'function') {
+      return { top: this.lastPaddingTop, bottom: this.lastPaddingBottom };
+    }
+    const style = getComputedStyle(this.logsContent);
+    const top = Math.max(0, Number.parseFloat(style.paddingTop) || 0);
+    const bottom = Math.max(0, Number.parseFloat(style.paddingBottom) || 0);
+    this.lastPaddingTop = top;
+    this.lastPaddingBottom = bottom;
+    return { top, bottom };
+  }
+
+  private syncClearanceMetrics(): boolean {
+    if (!this.logsContent || !this.scroller || typeof document === 'undefined') return false;
+    const logsRoot = this.logsContent.closest<HTMLElement>('#logs');
+    if (!logsRoot) return false;
+    const scrollerRect = this.scroller.getBoundingClientRect();
+    if (scrollerRect.height <= 0) return false;
+
+    const headerEl = logsRoot.querySelector<HTMLElement>(':scope > .page-header');
+    const headerRect = headerEl?.getBoundingClientRect();
+    let headerClearance = 0;
+    if (headerRect && headerRect.height > 0) {
+      headerClearance = Math.ceil(Math.max(48, headerRect.bottom - scrollerRect.top + 8));
+    }
+
+    let dockClearance = 20;
+    const isDesktop = document.body.classList.contains('is-desktop');
+    const keyboardOpen = document.body.classList.contains('keyboard-open')
+      || document.documentElement.classList.contains('keyboard-open');
+    const navEl = document.getElementById('nav');
+    if (!isDesktop && !keyboardOpen && navEl) {
+      const navStyle = typeof getComputedStyle === 'function' ? getComputedStyle(navEl) : null;
+      const navVisible = navStyle ? navStyle.display !== 'none' && navStyle.visibility !== 'hidden' : true;
+      const navRect = navVisible ? navEl.getBoundingClientRect() : null;
+      if (navRect && navRect.height > 0 && navRect.top >= scrollerRect.top && navRect.top <= scrollerRect.bottom + 24) {
+        dockClearance = Math.ceil(Math.max(20, scrollerRect.bottom - navRect.top + 14));
+      }
+    }
+
+    const nextKey = `${headerClearance}:${dockClearance}`;
+    if (nextKey === this.lastClearanceKey) return false;
+    this.lastClearanceKey = nextKey;
+
+    if (headerClearance > 0) {
+      logsRoot.style.setProperty('--logs-header-clearance', `${headerClearance}px`);
+    }
+    logsRoot.style.setProperty('--logs-dock-clearance', `${dockClearance}px`);
+    this.getContentPadding();
+    return true;
+  }
+
   private readRowTypographyMetrics(): void {
     if (!this.logsContent || typeof getComputedStyle !== 'function') return;
     const style = getComputedStyle(this.logsContent);
@@ -940,18 +1149,31 @@ export class VirtualLogsController {
       const lineHeightPx = Number.isFinite(lineHeightRaw) && lineHeightRaw > 0
         ? lineHeightRaw
         : fontSize * 1.5;
-      this.model.setRowMetrics({
+      const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
+      const paddingRight = Number.parseFloat(style.paddingRight) || 0;
+      const metrics = {
         charWidthPx: Math.max(5.5, fontSize * 0.6),
         lineHeightPx,
-      });
+        horizontalPaddingPx: Math.max(16, paddingLeft + paddingRight),
+      };
+      this.localModel.setRowMetrics(metrics);
+      this.routerModel.setRowMetrics(metrics);
     }
   }
 
   private updateViewportMetrics(): { widthChanged: boolean; heightChanged: boolean } {
-    const contentWidth = this.logsContent?.clientWidth
+    this.syncClearanceMetrics();
+    const pad = this.getContentPadding();
+    let horizontalPad = 0;
+    if (this.logsContent && typeof getComputedStyle === 'function') {
+      const style = getComputedStyle(this.logsContent);
+      horizontalPad = (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
+    }
+    const rawContentWidth = this.logsContent?.clientWidth
       || this.scroller?.clientWidth
       || this.lastContentWidth
       || DEFAULT_CONTENT_WIDTH_PX;
+    const contentWidth = Math.max(180, rawContentWidth - horizontalPad);
     const viewportHeight = this.scroller?.clientHeight
       || this.lastViewportHeight
       || 520;
@@ -961,11 +1183,13 @@ export class VirtualLogsController {
 
     if (widthChanged) {
       this.lastContentWidth = contentWidth;
-      this.model.invalidateMeasuredHeights();
+      this.localModel.invalidateMeasuredHeights();
+      this.routerModel.invalidateMeasuredHeights();
     }
     if (viewportHeight > 0) {
       this.lastViewportHeight = viewportHeight;
     }
+    void pad;
     return { widthChanged, heightChanged };
   }
 
@@ -986,12 +1210,14 @@ export class VirtualLogsController {
           this.pinnedToBottom = false;
         }
         this.lastObservedScrollTop = currentTop;
+        this.markScrubberScrolling();
 
         if (this.scrollSyncFrame === null) {
           this.scrollSyncFrame = this.scheduleRaf(() => {
             this.scrollSyncFrame = null;
             if (this.destroyed) return;
             this.syncScrollButton();
+            this.syncScrubber();
             if (this.active) {
               this.renderWindowOnly();
             }
@@ -1024,25 +1250,30 @@ export class VirtualLogsController {
       });
     }
 
+    this.bindScrubberEvents();
+
     if (this.searchInput) {
       const input = this.searchInput;
       const onInput = () => {
         if (this.destroyed) return;
         // User typing or clearing the search box overrides any exact module filter.
-        this.model.setModuleFilter('');
+        this.localModel.setModuleFilter('');
+        this.routerModel.setModuleFilter('');
         this.setQuery(input.value);
       };
       const onKeyDown = (event: KeyboardEvent) => {
         if (this.destroyed) return;
         if (event.key === 'Enter') {
-          this.model.setModuleFilter('');
+          this.localModel.setModuleFilter('');
+          this.routerModel.setModuleFilter('');
           this.setQuery(input.value, { immediate: true });
         }
       };
       const onSearch = () => {
         if (this.destroyed) return;
         if (!input.value) {
-          this.model.setModuleFilter('');
+          this.localModel.setModuleFilter('');
+          this.routerModel.setModuleFilter('');
           this.setQuery('', { immediate: true });
         }
       };
@@ -1074,7 +1305,7 @@ export class VirtualLogsController {
       const onChange = (event: { target?: { value?: string } } | Event) => {
         if (this.destroyed) return;
         const target = event && 'target' in event ? (event.target as { value?: string } | null) : null;
-        this.setLevel(normalizeLevelValue(target?.value ?? ctrl.value));
+        this.setLevel(logLevelFilter(target?.value ?? ctrl.value));
       };
       ctrl.addEventListener('change', onChange);
       if (ctrl.removeEventListener) {
@@ -1092,29 +1323,61 @@ export class VirtualLogsController {
       this.cleanupCallbacks.push(() => button.removeEventListener('click', onClick));
     }
 
+    if (typeof window !== 'undefined') {
+      const onClearanceSync = () => {
+        if (this.destroyed || !this.active) return;
+        if (this.syncClearanceMetrics()) {
+          this.dirty = true;
+          this.scheduleRender();
+        } else {
+          this.syncScrubber();
+        }
+      };
+      window.addEventListener('bjut-safe-area-change', onClearanceSync);
+      window.addEventListener('bjut-page-scroll-sync', onClearanceSync);
+      window.addEventListener('resize', onClearanceSync, { passive: true });
+      window.visualViewport?.addEventListener('resize', onClearanceSync, { passive: true });
+      this.cleanupCallbacks.push(() => {
+        window.removeEventListener('bjut-safe-area-change', onClearanceSync);
+        window.removeEventListener('bjut-page-scroll-sync', onClearanceSync);
+        window.removeEventListener('resize', onClearanceSync);
+        window.visualViewport?.removeEventListener('resize', onClearanceSync);
+      });
+    }
+
     if (typeof ResizeObserver !== 'undefined') {
       const target = this.scroller ?? this.logsContent;
       if (target) {
         this.containerResizeObserver = new ResizeObserver(() => {
           if (this.destroyed || !this.active) return;
+          const clearanceChanged = this.syncClearanceMetrics();
           const { widthChanged, heightChanged } = this.updateViewportMetrics();
-          if (widthChanged || heightChanged) {
+          if (widthChanged || heightChanged || clearanceChanged) {
             this.dirty = true;
             this.scheduleRender();
+          } else {
+            this.syncScrubber();
           }
         });
         this.containerResizeObserver.observe(target);
+        const logsRoot = this.logsContent?.closest<HTMLElement>('#logs');
+        const headerEl = logsRoot?.querySelector<HTMLElement>(':scope > .page-header');
+        if (headerEl) this.containerResizeObserver.observe(headerEl);
+        const navEl = typeof document !== 'undefined' ? document.getElementById('nav') : null;
+        if (navEl) this.containerResizeObserver.observe(navEl);
       }
 
       this.rowResizeObserver = new ResizeObserver(entries => {
         if (this.destroyed || !this.active) return;
+        const padTop = this.getContentPadding().top;
         let anyChanged = false;
-        const anchor = !this.pinnedToBottom && this.scroller
-          ? this.model.getAnchorForScrollTop(this.scroller.scrollTop, this.lastContentWidth)
+        const anchor = !this.pinnedToBottom && this.scroller && this.scroller.scrollTop >= padTop
+          ? this.model.getAnchorForScrollTop(this.scroller.scrollTop - padTop, this.lastContentWidth)
           : null;
 
         for (const entry of entries) {
           const el = entry.target as HTMLElement;
+          if (el.dataset.logSource !== this.sourceMode) continue;
           const logId = Number(el.dataset.logId);
           const logIdx = Number(el.dataset.logIndex);
           if (!Number.isFinite(logId)) continue;
@@ -1130,6 +1393,229 @@ export class VirtualLogsController {
     }
   }
 
+  private bindScrubberEvents(): void {
+    const track = this.scrubberTrack;
+    if (!track || !this.scroller) return;
+    const scroller = this.scroller;
+
+    const applyPointerScrub = (clientY: number) => {
+      if (this.destroyed || !this.scroller) return;
+      const trackRect = track.getBoundingClientRect();
+      const trackHeight = trackRect.height;
+      const thumbH = this.scrubberThumbHeight;
+      const travel = Math.max(1, trackHeight - thumbH);
+      const localY = clientY - trackRect.top - this.scrubberGrabOffset;
+      const nextThumbTop = Math.max(0, Math.min(travel, localY));
+      const ratio = travel > 0 ? nextThumbTop / travel : 0;
+
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      const nextScrollTop = ratio * maxScroll;
+
+      this.lastUserScrollIntentAt = this.now();
+      this.programmaticScrollUntil = 0;
+      this.pinnedToBottom = maxScroll - nextScrollTop <= this.pinThresholdPx;
+      scroller.scrollTop = nextScrollTop;
+      this.lastObservedScrollTop = scroller.scrollTop;
+
+      this.renderWindowOnly();
+      this.syncScrollButton();
+      this.updateScrubberGeometry(nextThumbTop);
+      this.updateScrubberTooltip(ratio, nextThumbTop);
+    };
+
+    const stopScrub = () => {
+      if (!this.isScrubbing) return;
+      this.isScrubbing = false;
+      this.scrubberPointerId = null;
+      track.classList.remove('is-dragging');
+      this.hideScrubberTooltip();
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (this.destroyed || event.button > 0) return;
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      if (maxScroll <= 1 || this.model.filteredCount === 0) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      this.syncScrubber();
+      const trackRect = track.getBoundingClientRect();
+      const localY = event.clientY - trackRect.top;
+      const insideThumb = localY >= this.scrubberThumbTop - 8
+        && localY <= this.scrubberThumbTop + this.scrubberThumbHeight + 8;
+      this.scrubberGrabOffset = insideThumb
+        ? localY - this.scrubberThumbTop
+        : this.scrubberThumbHeight / 2;
+
+      this.isScrubbing = true;
+      this.scrubberPointerId = event.pointerId;
+      track.classList.add('is-dragging');
+      try {
+        track.setPointerCapture?.(event.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable (e.g. synthetic test events).
+      }
+      this.showScrubberTooltip();
+      applyPointerScrub(event.clientY);
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (!this.isScrubbing) return;
+      if (this.scrubberPointerId !== null && event.pointerId !== this.scrubberPointerId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      applyPointerScrub(event.clientY);
+    };
+
+    const onPointerUp = (event: PointerEvent) => {
+      if (!this.isScrubbing) return;
+      if (this.scrubberPointerId !== null && event.pointerId !== this.scrubberPointerId) return;
+      try {
+        if (track.hasPointerCapture?.(event.pointerId)) {
+          track.releasePointerCapture(event.pointerId);
+        }
+      } catch {
+        // Ignore capture errors.
+      }
+      stopScrub();
+    };
+
+    track.addEventListener('pointerdown', onPointerDown);
+    track.addEventListener('pointermove', onPointerMove);
+    track.addEventListener('pointerup', onPointerUp);
+    track.addEventListener('pointercancel', onPointerUp);
+    track.addEventListener('lostpointercapture', stopScrub);
+
+    this.cleanupCallbacks.push(() => {
+      track.removeEventListener('pointerdown', onPointerDown);
+      track.removeEventListener('pointermove', onPointerMove);
+      track.removeEventListener('pointerup', onPointerUp);
+      track.removeEventListener('pointercancel', onPointerUp);
+      track.removeEventListener('lostpointercapture', stopScrub);
+    });
+  }
+
+  private markScrubberScrolling(): void {
+    const track = this.scrubberTrack;
+    if (!track) return;
+    track.classList.add('is-scrolling');
+    this.clearTimeoutSafe(this.scrollIdleTimer);
+    this.scrollIdleTimer = this.setTimeoutSafe(() => {
+      this.scrollIdleTimer = null;
+      if (!this.destroyed) track.classList.remove('is-scrolling');
+    }, 900);
+  }
+
+  private showScrubberTooltip(): void {
+    const tooltip = this.scrubberTooltip;
+    if (!tooltip) return;
+    this.clearTimeoutSafe(this.tooltipHideTimer);
+    this.tooltipHideTimer = null;
+    tooltip.hidden = false;
+    tooltip.classList.add('is-visible');
+  }
+
+  private hideScrubberTooltip(): void {
+    const tooltip = this.scrubberTooltip;
+    if (!tooltip) return;
+    this.clearTimeoutSafe(this.tooltipHideTimer);
+    tooltip.classList.remove('is-visible');
+    const reducedMotion = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) {
+      tooltip.hidden = true;
+      return;
+    }
+    this.tooltipHideTimer = this.setTimeoutSafe(() => {
+      this.tooltipHideTimer = null;
+      if (!this.destroyed && !this.isScrubbing && this.scrubberTooltip) {
+        this.scrubberTooltip.hidden = true;
+      }
+    }, 170);
+  }
+
+  private updateScrubberTooltip(progressRatio: number, thumbTop: number): void {
+    const tooltip = this.scrubberTooltip;
+    const scroller = this.scroller;
+    const track = this.scrubberTrack;
+    if (!tooltip || !scroller || !track) return;
+
+    const pad = this.getContentPadding();
+    const viewportHeight = Math.max(120, scroller.clientHeight || this.lastViewportHeight);
+    const total = this.model.filteredCount;
+    const totalEst = total > 0 ? this.model.getPrefixSums(this.lastContentWidth)[total] : 0;
+    const alignedOffset = Math.max(
+      0,
+      Math.min(
+        Math.max(0, totalEst - 1),
+        scroller.scrollTop + Math.max(0, viewportHeight - pad.top - pad.bottom) * progressRatio,
+      ),
+    );
+    const entry = this.model.getEntryAtOffset(alignedOffset, this.lastContentWidth)
+      ?? this.model.getFilteredEntry(total - 1);
+    const timeLabel = entry ? formatScrubberTimestamp(entry.time) : '--:--:--';
+    if (tooltip.textContent !== timeLabel) {
+      tooltip.textContent = timeLabel;
+    }
+    const trackH = track.clientHeight || viewportHeight;
+    const centerY = Math.max(20, Math.min(Math.max(20, trackH - 20), thumbTop + this.scrubberThumbHeight / 2));
+    tooltip.style.top = `${centerY.toFixed(1)}px`;
+  }
+
+  private updateScrubberGeometry(overrideThumbTop?: number): void {
+    const track = this.scrubberTrack;
+    const thumb = this.scrubberThumb;
+    const scroller = this.scroller;
+    if (!track || !thumb || !scroller) return;
+
+    const totalCount = this.model.filteredCount;
+    const scrollHeight = scroller.scrollHeight;
+    const clientHeight = scroller.clientHeight;
+    const maxScroll = Math.max(0, scrollHeight - clientHeight);
+    if (totalCount === 0 || maxScroll <= 2 || clientHeight <= 0) {
+      track.hidden = true;
+      if (this.isScrubbing) {
+        this.isScrubbing = false;
+        track.classList.remove('is-dragging');
+        this.hideScrubberTooltip();
+      }
+      return;
+    }
+
+    track.hidden = false;
+    const trackHeight = track.clientHeight || Math.max(80, clientHeight - 120);
+    const ratio = Math.min(1, clientHeight / Math.max(1, scrollHeight));
+    const thumbHeight = Math.max(
+      MIN_SCRUBBER_THUMB_PX,
+      Math.min(Math.round(trackHeight * 0.56), Math.round(trackHeight * ratio)),
+    );
+    const travel = Math.max(0, trackHeight - thumbHeight);
+    const progress = maxScroll > 0 ? Math.max(0, Math.min(1, scroller.scrollTop / maxScroll)) : 0;
+    const thumbTop = overrideThumbTop !== undefined
+      ? Math.max(0, Math.min(travel, overrideThumbTop))
+      : Math.round(progress * travel);
+
+    this.scrubberThumbHeight = thumbHeight;
+    this.scrubberThumbTop = thumbTop;
+    thumb.style.height = `${thumbHeight}px`;
+    thumb.style.transform = `translate3d(0, ${thumbTop}px, 0)`;
+
+    if (this.isScrubbing) {
+      this.updateScrubberTooltip(travel > 0 ? thumbTop / travel : 0, thumbTop);
+    }
+  }
+
+  syncScrubber(): void {
+    this.updateScrubberGeometry();
+  }
+
+  getEntryAtScrollTop(scrollTop: number): IndexedLogEntry | null {
+    const padTop = this.getContentPadding().top;
+    return this.model.getEntryAtOffset(Math.max(0, scrollTop - padTop), this.lastContentWidth);
+  }
+
   private teardownDomBindings(): void {
     this.cancelRaf(this.renderFrame);
     this.renderFrame = null;
@@ -1141,6 +1627,12 @@ export class VirtualLogsController {
     this.scrollSettleTimer = null;
     this.clearTimeoutSafe(this.fabHideTimer);
     this.fabHideTimer = null;
+    this.clearTimeoutSafe(this.scrollIdleTimer);
+    this.scrollIdleTimer = null;
+    this.clearTimeoutSafe(this.tooltipHideTimer);
+    this.tooltipHideTimer = null;
+    this.isScrubbing = false;
+    this.scrubberPointerId = null;
 
     this.containerResizeObserver?.disconnect();
     this.containerResizeObserver = null;
@@ -1175,9 +1667,10 @@ export class VirtualLogsController {
       this.renderFrame = null;
       return;
     }
+    this.syncClearanceMetrics();
     this.readRowTypographyMetrics();
     this.updateViewportMetrics();
-    if (this.options.loadHistory && this.model.getHistoryState() === 'idle' && this.model.getClearedEpoch() === 0) {
+    if (this.options.loadHistory && this.localModel.getHistoryState() === 'idle' && this.localModel.getClearedEpoch() === 0) {
       void this.ensureLoaded().catch(error => {
         console.error('Failed to lazily load log history:', error);
       });
@@ -1186,14 +1679,72 @@ export class VirtualLogsController {
       this.renderNow();
     } else {
       this.syncScrollButton();
+      this.syncScrubber();
+    }
+  }
+
+  setSourceMode(source: LogSourceMode): void {
+    if (this.sourceMode === source) return;
+    if (this.scroller) {
+      this.sourceScrollState[this.sourceMode] = {
+        scrollTop: this.scroller.scrollTop,
+        pinnedToBottom: this.pinnedToBottom,
+        initialized: true,
+      };
+    }
+    this.sourceMode = source;
+    const saved = this.sourceScrollState[source];
+    this.pinnedToBottom = saved.pinnedToBottom;
+    this.needsInitialBottomSnap = !saved.initialized || saved.pinnedToBottom;
+    this.dirty = true;
+    this.lastRenderedSignature = '';
+    this.clearMountedDom();
+    this.updateCountBadge();
+    this.notifyStateChange();
+    this.options.onSourceChange?.(source);
+
+    if (this.active) {
+      this.renderNow();
+      if (this.scroller && saved.initialized && !saved.pinnedToBottom) {
+        const maxScroll = Math.max(0, this.scroller.scrollHeight - this.scroller.clientHeight);
+        const target = Math.max(0, Math.min(maxScroll, saved.scrollTop));
+        this.programmaticScrollUntil = this.now() + 140;
+        this.scroller.scrollTop = target;
+        this.lastObservedScrollTop = target;
+        this.renderWindowOnly();
+        this.syncScrollButton(true);
+        this.syncScrubber();
+      }
+    } else {
+      this.syncScrollButton(true);
+      this.syncScrubber();
+    }
+    if (typeof window !== 'undefined' && typeof Event !== 'undefined') {
+      window.dispatchEvent(new Event('bjut-page-scroll-sync'));
+    }
+  }
+
+  setRouterEntries(entries: readonly AppLogEntry[]): void {
+    this.routerModel.setEntries(entries);
+    if (this.sourceMode !== 'router') return;
+    this.dirty = true;
+    this.lastRenderedSignature = '';
+    this.updateCountBadge();
+    this.notifyStateChange();
+    if (this.active) {
+      this.scheduleRender();
+    } else {
+      this.syncScrollButton();
+      this.syncScrubber();
     }
   }
 
   async ensureLoaded(): Promise<void> {
     const loader = this.options.loadHistory;
     if (!loader) return;
-    const loaded = await this.model.ensureLoaded(loader);
+    const loaded = await this.localModel.ensureLoaded(loader);
     if (!loaded || this.destroyed) return;
+    if (this.sourceMode !== 'local') return;
     this.dirty = true;
     this.lastRenderedSignature = '';
     this.updateCountBadge();
@@ -1211,7 +1762,8 @@ export class VirtualLogsController {
     const filtered = this.options.shouldAcceptEntry
       ? entries.filter(this.options.shouldAcceptEntry)
       : entries;
-    this.model.setEntries(filtered);
+    this.localModel.setEntries(filtered);
+    if (this.sourceMode !== 'local') return;
     this.dirty = true;
     this.lastRenderedSignature = '';
     this.updateCountBadge();
@@ -1220,12 +1772,13 @@ export class VirtualLogsController {
       this.scheduleRender();
     } else {
       this.syncScrollButton();
+      this.syncScrubber();
     }
   }
 
   append(entry: AppendLogInput): void {
-    const result = this.model.append(entry);
-    if (!result.accepted) return;
+    const result = this.localModel.append(entry);
+    if (!result.accepted || this.sourceMode !== 'local') return;
 
     this.updateCountBadge();
     this.notifyStateChange();
@@ -1247,7 +1800,10 @@ export class VirtualLogsController {
     this.cancelRaf(this.renderFrame);
     this.renderFrame = null;
 
-    this.model.clear();
+    this.localModel.clear();
+    this.sourceScrollState.local = { scrollTop: 0, pinnedToBottom: true, initialized: false };
+    if (this.sourceMode !== 'local') return;
+
     this.pinnedToBottom = true;
     this.needsInitialBottomSnap = true;
     this.lastObservedScrollTop = 0;
@@ -1261,6 +1817,7 @@ export class VirtualLogsController {
     }
     this.updateCountBadge();
     this.syncScrollButton(true);
+    this.syncScrubber();
     this.notifyStateChange();
   }
 
@@ -1271,7 +1828,9 @@ export class VirtualLogsController {
     const apply = () => {
       this.searchTimer = null;
       if (this.destroyed) return;
-      const changed = this.model.setQuery(query);
+      const localChanged = this.localModel.setQuery(query);
+      const routerChanged = this.routerModel.setQuery(query);
+      const changed = this.sourceMode === 'router' ? routerChanged : localChanged;
       if (!changed) return;
       this.onFilterMutated();
     };
@@ -1285,12 +1844,16 @@ export class VirtualLogsController {
   }
 
   setSession(session: LogSessionFilter): void {
-    if (!this.model.setSession(session)) return;
-    this.onFilterMutated();
+    if (!this.localModel.setSession(session)) return;
+    if (this.sourceMode === 'local') {
+      this.onFilterMutated();
+    }
   }
 
   setLevel(level: LogLevelFilter): void {
-    if (!this.model.setLevel(level)) return;
+    const localChanged = this.localModel.setLevel(level);
+    const routerChanged = this.routerModel.setLevel(level);
+    if (this.sourceMode === 'router' ? !routerChanged : !localChanged) return;
     this.onFilterMutated();
   }
 
@@ -1301,8 +1864,13 @@ export class VirtualLogsController {
     if (this.searchInput) {
       this.searchInput.value = trimmed;
     }
-    const queryChanged = this.model.setQuery('');
-    const moduleChanged = this.model.setModuleFilter(trimmed);
+    const localQueryChanged = this.localModel.setQuery('');
+    const routerQueryChanged = this.routerModel.setQuery('');
+    const localModChanged = this.localModel.setModuleFilter(trimmed);
+    const routerModChanged = this.routerModel.setModuleFilter(trimmed);
+    const queryChanged = this.sourceMode === 'router' ? routerQueryChanged : localQueryChanged;
+    const moduleChanged = this.sourceMode === 'router' ? routerModChanged : localModChanged;
+
     this.options.onModuleFilter?.(trimmed);
     if (typeof CustomEvent !== 'undefined' && this.logsContent) {
       this.logsContent.dispatchEvent(new CustomEvent('virtual-logs:module-filter', {
@@ -1328,6 +1896,7 @@ export class VirtualLogsController {
       this.renderNow();
     } else {
       this.syncScrollButton();
+      this.syncScrubber();
     }
   }
 
@@ -1339,6 +1908,7 @@ export class VirtualLogsController {
 
     if (!this.scroller) {
       this.syncScrollButton(true);
+      this.syncScrubber();
       return;
     }
     if (this.dirty) {
@@ -1368,6 +1938,7 @@ export class VirtualLogsController {
 
     if (behavior === 'auto' || behavior === 'instant') {
       this.syncScrollButton(true);
+      this.syncScrubber();
       return;
     }
 
@@ -1382,6 +1953,7 @@ export class VirtualLogsController {
         this.lastObservedScrollTop = this.scroller.scrollTop;
       }
       this.syncScrollButton();
+      this.syncScrubber();
     };
     this.scrollSettleTimer = this.setTimeoutSafe(settle, 240);
   }
@@ -1403,7 +1975,10 @@ export class VirtualLogsController {
   }
 
   getStateSummary(): VirtualLogsStateSummary {
-    return this.model.getSummary(this.pinnedToBottom, this.computeDistanceFromBottom());
+    return {
+      ...this.model.getSummary(this.pinnedToBottom, this.computeDistanceFromBottom()),
+      sourceMode: this.sourceMode,
+    };
   }
 
   getCountBadgeText(): string {
@@ -1500,6 +2075,7 @@ export class VirtualLogsController {
     this.renderWindowOnly(true);
     this.updateCountBadge();
     this.syncScrollButton();
+    this.syncScrubber();
   }
 
   private clearMountedDom(): void {
@@ -1534,7 +2110,7 @@ export class VirtualLogsController {
 
   private acquireRowElement(item: IndexedLogEntry, filteredIndex: number): HTMLDivElement {
     const existing = this.mountedRows.get(item.id);
-    if (existing) {
+    if (existing && existing.dataset.logSource === this.sourceMode) {
       const idxStr = String(filteredIndex);
       if (existing.dataset.logIndex !== idxStr) {
         existing.dataset.logIndex = idxStr;
@@ -1562,9 +2138,11 @@ export class VirtualLogsController {
     el.dataset.logId = String(item.id);
     el.dataset.logIndex = String(filteredIndex);
     el.dataset.logModule = item.module;
+    el.dataset.logSource = this.sourceMode;
     timeEl.textContent = `[${item.time}]`;
-    msgEl.className = `log-${item.type}`;
-    msgEl.textContent = `[${item.module}] ${item.displayMessage}`;
+    msgEl.className = `log-${item.outcome ?? item.type}`;
+    msgEl.textContent = `[${item.module}] ${item.outcome === 'success' ? '✓ ' : ''}${item.displayMessage}`;
+    msgEl.title = item.outcome === 'success' ? '信息 · 成功' : '';
 
     this.mountedRows.set(item.id, el);
     this.rowResizeObserver?.observe(el);
@@ -1582,21 +2160,23 @@ export class VirtualLogsController {
       this.lastRenderedSignature = 'empty';
       this.needsInitialBottomSnap = false;
       this.syncScrollButton(true);
+      this.syncScrubber();
       return;
     }
 
     const scroller = this.scroller;
+    const pad = this.getContentPadding();
     const viewportHeight = Math.max(120, scroller?.clientHeight || this.lastViewportHeight);
     const width = this.lastContentWidth;
     const prefix = this.model.getPrefixSums(width);
     const totalEstHeight = prefix[total];
 
-    const targetScrollTop = (this.pinnedToBottom || this.needsInitialBottomSnap)
-      ? Math.max(0, totalEstHeight - viewportHeight)
-      : (scroller?.scrollTop ?? 0);
+    const modelScrollTop = (this.pinnedToBottom || this.needsInitialBottomSnap)
+      ? Math.max(0, totalEstHeight + pad.bottom - viewportHeight)
+      : Math.max(0, (scroller?.scrollTop ?? 0) - pad.top);
 
-    const range = computeVirtualRange(prefix, total, targetScrollTop, viewportHeight, this.overscan);
-    const signature = `${total}:${range.startIndex}:${range.endIndex}:${Math.round(range.topOffset)}:${Math.round(range.bottomOffset)}`;
+    const range = computeVirtualRange(prefix, total, modelScrollTop, viewportHeight, this.overscan);
+    const signature = `${this.sourceMode}:${total}:${range.startIndex}:${range.endIndex}:${Math.round(range.topOffset)}:${Math.round(range.bottomOffset)}`;
     if (
       !forceReconcile
       && signature === this.lastRenderedSignature
@@ -1606,8 +2186,8 @@ export class VirtualLogsController {
       return;
     }
 
-    const anchor = !this.pinnedToBottom && !this.needsInitialBottomSnap && scroller
-      ? this.model.getAnchorForScrollTop(scroller.scrollTop, width)
+    const anchor = !this.pinnedToBottom && !this.needsInitialBottomSnap && scroller && scroller.scrollTop >= pad.top
+      ? this.model.getAnchorForScrollTop(scroller.scrollTop - pad.top, width)
       : null;
 
     const { topSpacer, bottomSpacer } = this.ensureSpacers();
@@ -1620,7 +2200,7 @@ export class VirtualLogsController {
     }
 
     for (const [id, el] of this.mountedRows.entries()) {
-      if (!keepIds.has(id)) {
+      if (!keepIds.has(id) || el.dataset.logSource !== this.sourceMode) {
         this.rowResizeObserver?.unobserve(el);
         el.remove();
         this.mountedRows.delete(id);
@@ -1681,6 +2261,7 @@ export class VirtualLogsController {
     }
     this.needsInitialBottomSnap = false;
     this.syncScrollButton();
+    this.syncScrubber();
   }
 
   private reconcileScrollAndSpacersAfterMeasure(
@@ -1692,6 +2273,7 @@ export class VirtualLogsController {
     if (total === 0 || !this.topSpacer || !this.bottomSpacer) return;
 
     const width = this.lastContentWidth;
+    const pad = this.getContentPadding();
     const viewportHeight = Math.max(120, scroller?.clientHeight || this.lastViewportHeight);
     const prefix = this.model.getPrefixSums(width);
     const totalHeight = prefix[total];
@@ -1703,7 +2285,7 @@ export class VirtualLogsController {
 
     this.topSpacer.style.height = `${topOffset}px`;
     this.bottomSpacer.style.height = `${bottomOffset}px`;
-    this.lastRenderedSignature = `${total}:${start}:${end}:${Math.round(topOffset)}:${Math.round(bottomOffset)}`;
+    this.lastRenderedSignature = `${this.sourceMode}:${total}:${start}:${end}:${Math.round(topOffset)}:${Math.round(bottomOffset)}`;
 
     if (!scroller) return;
     if (this.pinnedToBottom || this.needsInitialBottomSnap) {
@@ -1716,7 +2298,7 @@ export class VirtualLogsController {
     } else if (anchor) {
       const targetTop = Math.min(
         Math.max(0, scroller.scrollHeight - scroller.clientHeight),
-        this.model.getScrollTopForAnchor(anchor, width),
+        pad.top + this.model.getScrollTopForAnchor(anchor, width),
       );
       if (Math.abs(scroller.scrollTop - targetTop) >= 0.5) {
         this.programmaticScrollUntil = this.now() + 140;
@@ -1725,10 +2307,17 @@ export class VirtualLogsController {
       }
     }
     // Check if the updated spacers still keep the visible viewport covered.
-    const nextRange = computeVirtualRange(prefix, total, scroller.scrollTop, viewportHeight, this.overscan);
+    const nextRange = computeVirtualRange(
+      prefix,
+      total,
+      Math.max(0, scroller.scrollTop - pad.top),
+      viewportHeight,
+      this.overscan,
+    );
     if (nextRange.startIndex < this.lastRangeStart || nextRange.endIndex > this.lastRangeEnd) {
       this.scheduleRender();
     }
     this.syncScrollButton();
+    this.syncScrubber();
   }
 }

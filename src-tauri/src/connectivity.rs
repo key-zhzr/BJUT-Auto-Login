@@ -234,6 +234,7 @@ pub(crate) fn observe(
 ) -> Observation {
     use std::sync::atomic::Ordering;
     let generation = state.network_change_generation.load(Ordering::SeqCst);
+    let rules = crate::network_rules::current();
     let compatibility = crate::effective_vpn_compatibility(&state.config.read().unwrap());
     let auth_stack = AuthStack::from_network(network);
     let require_physical = requires_physical_probe(network);
@@ -244,6 +245,7 @@ pub(crate) fn observe(
         check_wired_session && !crate::preferred_interface_for_app(app).is_empty();
     let key = serde_json::json!([
         generation,
+        rules.revision,
         network["interfaceName"],
         network["ip"],
         crate::network_campus_ipv6(network),
@@ -432,7 +434,9 @@ pub(crate) fn observe(
                 }
             };
             // Cancelling the run drops its in-flight read-only HTTP requests.
-            futures_util::future::select(Box::pin(work), Box::pin(cancelled)).await;
+            crate::network_rules::with_rules(rules, async {
+                let _ = futures_util::future::select(Box::pin(work), Box::pin(cancelled)).await;
+            }).await;
         });
     }
     Observation { receiver }
