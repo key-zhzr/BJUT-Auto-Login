@@ -7,6 +7,7 @@ import {
   readUntransformedRect,
   riseAndFall,
   rubberBand,
+  stepSpring,
 } from './flclash-morph';
 import { LOG_LEVELS, logLevelFilter, logLevelLabel, type LogLevelFilter } from './log-level';
 
@@ -67,10 +68,53 @@ interface MenuMorphSnapshot {
   offsetY: number;
 }
 
+interface SubcardLayoutMetrics {
+  parentLeft: number;
+  parentTop: number;
+  parentWidth: number;
+  parentHeight: number;
+  parentRight: number;
+  ownerLeft: number;
+  ownerTop: number;
+  ownerWidth: number;
+  ownerHeight: number;
+  ownerRight: number;
+  pivotY: number;
+  targetLeft: number;
+  targetTop: number;
+  targetWidth: number;
+  targetHeight: number;
+  targetRight: number;
+  cardInset: number;
+  itemRadius: number;
+  cardRadius: number;
+  usePopover: boolean;
+}
+
+interface ActiveSubcardState {
+  subcard: HTMLElement;
+  inner: HTMLElement;
+  headerBtn: HTMLButtonElement | null;
+  chevronEl: HTMLElement | null;
+  bodyEl: HTMLElement | null;
+  ownerTrigger: HTMLButtonElement;
+  unfold: number;
+  velocity: number;
+  folding: boolean;
+  frame: number | null;
+  lastTimestamp: number;
+  metrics: SubcardLayoutMetrics;
+}
+
 const SESSION_LABELS: Record<string, string> = {
   all: '全部启动',
   current: '本次启动',
 };
+
+const UNFOLD_OMEGA = (2 * Math.PI) / 0.42;
+const UNFOLD_ZETA = 0.85;
+const FOLD_OMEGA = (2 * Math.PI) / 0.34;
+const FOLD_ZETA = 0.999;
 
 const FALLBACK_ICON_PATHS: Readonly<Record<string, string>> = {
   'more-vertical':
@@ -83,6 +127,8 @@ const FALLBACK_ICON_PATHS: Readonly<Record<string, string>> = {
     '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   'chevron-down':
     '<path d="m6 9 6 6 6-6"/>',
+  'chevron-right':
+    '<path d="m9 18 6-6-6-6"/>',
   'chevron-left':
     '<path d="m15 18-6-6 6-6"/>',
   check:
@@ -128,6 +174,30 @@ function supportsPopover(element: HTMLElement): boolean {
   return typeof (element as HTMLElement & { showPopover?: () => void }).showPopover === 'function';
 }
 
+function getItemsInContainer(container: HTMLElement): HTMLButtonElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLButtonElement>(
+      '[role="menuitem"], [role="menuitemradio"], [data-submenu-toggle], [data-submenu-close]',
+    ),
+  ).filter(item => {
+    if (item.hidden || item.disabled || item.getAttribute('aria-disabled') === 'true') return false;
+    const hiddenAncestor = item.closest<HTMLElement>('[hidden]');
+    return !hiddenAncestor || !container.contains(hiddenAncestor);
+  });
+}
+
+function getRelativeOffsetTop(el: HTMLElement, ancestor: HTMLElement): number {
+  let top = 0;
+  let cur: HTMLElement | null = el;
+  while (cur && cur !== ancestor) {
+    top += cur.offsetTop;
+    const next = cur.offsetParent as HTMLElement | null;
+    if (!next || (!ancestor.contains(next) && next !== ancestor)) break;
+    cur = next;
+  }
+  return top;
+}
+
 class OverflowMenuInstance {
   readonly anchor: HTMLElement;
   readonly trigger: HTMLElement;
@@ -146,6 +216,9 @@ class OverflowMenuInstance {
   private wheelBounceTimer: number | null = null;
   private scrollAncestors: Element[] = [];
   private scrollPositions = new WeakMap<Element, { top: number; left: number }>();
+
+  private activeSubcard: ActiveSubcardState | null = null;
+  private readonly subcardWraps = new WeakMap<HTMLElement, HTMLElement>();
 
   constructor(
     anchor: HTMLElement,
@@ -183,6 +256,21 @@ class OverflowMenuInstance {
     return this.isOpenState;
   }
 
+  hasSubcardOpen(): boolean {
+    return this.activeSubcard !== null;
+  }
+
+  getActiveSubcardElement(): HTMLElement | null {
+    return this.activeSubcard?.subcard ?? null;
+  }
+
+  containsEventTarget(target: Node | null): boolean {
+    if (!target) return false;
+    if (this.menu.contains(target) || this.trigger.contains(target)) return true;
+    if (this.activeSubcard?.subcard.contains(target)) return true;
+    return false;
+  }
+
   hasScrolledAncestor(target: Element): boolean {
     const before = this.scrollPositions.get(target);
     return !before
@@ -191,12 +279,10 @@ class OverflowMenuInstance {
   }
 
   private getItems(): HTMLButtonElement[] {
-    return Array.from(this.menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"], [role="menuitemradio"], [data-submenu-toggle]'))
-      .filter(item => {
-        if (item.hidden || item.disabled || item.getAttribute('aria-disabled') === 'true') return false;
-        const hiddenAncestor = item.closest<HTMLElement>('[hidden]');
-        return !hiddenAncestor || !this.menu.contains(hiddenAncestor);
-      });
+    if (this.activeSubcard && !this.activeSubcard.folding) {
+      return getItemsInContainer(this.activeSubcard.subcard);
+    }
+    return getItemsInContainer(this.menu);
   }
 
   private clearTriggerInlineStyles(): void {
@@ -238,12 +324,14 @@ class OverflowMenuInstance {
     }
     this.wheelPullY = 0;
     this.elastic = { x: 0, y: 0, sx: 1, sy: 1 };
-    if (this.morphMode === null) this.menu.style.transform = '';
+    if (this.morphMode === null && !this.activeSubcard) {
+      this.menu.style.transform = '';
+    }
   }
 
   private applyElasticTransform(x: number, y: number, sx: number, sy: number): void {
     this.elastic = { x, y, sx, sy };
-    if (this.morphMode !== null) return;
+    if (this.morphMode !== null || this.activeSubcard) return;
     this.menu.style.transform =
       Math.abs(x) < 0.05 && Math.abs(y) < 0.05 && Math.abs(sx - 1) < 0.0005 && Math.abs(sy - 1) < 0.0005
         ? ''
@@ -259,7 +347,7 @@ class OverflowMenuInstance {
     }
     const started = performance.now();
     const step = (now: number) => {
-      if (this.morphMode !== null || !this.isOpenState) {
+      if (this.morphMode !== null || this.activeSubcard || !this.isOpenState) {
         this.elasticFrame = null;
         return;
       }
@@ -287,7 +375,7 @@ class OverflowMenuInstance {
     if (maxScroll > 1) {
       this.menu.scrollTop += delta;
     }
-    if (this.morphMode === null) {
+    if (this.morphMode === null && !this.activeSubcard) {
       const atTop = prevTop <= 0.5 && delta < 0;
       const atBottom = prevTop >= maxScroll - 0.5 && delta > 0;
       if (atTop || atBottom || maxScroll <= 1) {
@@ -305,7 +393,445 @@ class OverflowMenuInstance {
     }
   }
 
+  private ensureSubcardInner(subcard: HTMLElement): HTMLElement {
+    let inner = this.subcardWraps.get(subcard)
+      ?? subcard.querySelector<HTMLElement>(':scope > .header-overflow-subcard-inner');
+    if (!inner) {
+      inner = document.createElement('div');
+      inner.className = 'header-overflow-subcard-inner';
+      while (subcard.firstChild) {
+        inner.appendChild(subcard.firstChild);
+      }
+      subcard.appendChild(inner);
+    }
+    this.subcardWraps.set(subcard, inner);
+    return inner;
+  }
+
+  private resetParentRecedeStyles(): void {
+    this.menu.classList.remove('is-receding');
+    this.menu.style.removeProperty('--recede-dim');
+    this.menu.style.transformOrigin = '';
+    if (this.morphMode === null) {
+      this.menu.style.transform = '';
+    }
+    for (const toggle of Array.from(this.menu.querySelectorAll<HTMLElement>('[data-submenu-toggle]'))) {
+      toggle.classList.remove('is-covered-by-subcard', 'is-submenu-open');
+      toggle.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  private hideSubcardNow(restoreTriggerFocus = false): void {
+    const active = this.activeSubcard;
+    if (!active) {
+      this.resetParentRecedeStyles();
+      return;
+    }
+    if (active.frame !== null) {
+      cancelAnimationFrame(active.frame);
+      active.frame = null;
+    }
+    const { subcard, inner, chevronEl, bodyEl, ownerTrigger } = active;
+    this.activeSubcard = null;
+
+    subcard.classList.remove('is-open', 'is-closing', 'is-morphing');
+    const ss = subcard.style;
+    ss.left = '';
+    ss.top = '';
+    ss.right = '';
+    ss.bottom = '';
+    ss.width = '';
+    ss.height = '';
+    ss.maxHeight = '';
+    ss.borderRadius = '';
+    ss.transform = '';
+    ss.opacity = '';
+    ss.boxShadow = '';
+    inner.style.width = '';
+    inner.style.transform = '';
+    if (chevronEl) chevronEl.style.transform = '';
+    if (bodyEl) bodyEl.style.opacity = '';
+
+    if (supportsPopover(subcard) && subcard.matches(':popover-open')) {
+      try {
+        (subcard as HTMLElement & { hidePopover: () => void }).hidePopover();
+      } catch {
+        // Ignore if already dismissed.
+      }
+    }
+    subcard.hidden = true;
+    subcard.inert = true;
+
+    this.resetParentRecedeStyles();
+    if (restoreTriggerFocus && this.isOpenState && ownerTrigger.isConnected && !ownerTrigger.hidden) {
+      ownerTrigger.focus({ preventScroll: true });
+    }
+  }
+
+  private readParentUnscaledRect(): { left: number; top: number; width: number; height: number; right: number } {
+    if (!this.menu.classList.contains('is-receding') && this.morphMode === null) {
+      const r = this.menu.getBoundingClientRect();
+      return { left: r.left, top: r.top, width: r.width, height: r.height, right: r.right };
+    }
+    const leftVal = Number.parseFloat(this.menu.style.left);
+    const topVal = Number.parseFloat(this.menu.style.top);
+    const m = this.layoutMetrics;
+    const width = Number.parseFloat(this.menu.style.width) || m?.cardWidth || this.menu.offsetWidth || 216;
+    const height = m?.cardHeight || this.menu.offsetHeight || 200;
+    const left = Number.isFinite(leftVal) ? leftVal : (m?.cardLeft ?? 0);
+    const top = Number.isFinite(topVal) ? topVal : (m?.cardTop ?? 0);
+    return { left, top, width, height, right: left + width };
+  }
+
+  private measureSubcardLayout(
+    subcard: HTMLElement,
+    ownerTrigger: HTMLButtonElement,
+  ): SubcardLayoutMetrics | null {
+    const parentRect = this.readParentUnscaledRect();
+    if (!parentRect.width || !parentRect.height) return null;
+
+    const vv = window.visualViewport;
+    const vpLeft = vv?.offsetLeft ?? 0;
+    const vpTop = vv?.offsetTop ?? 0;
+    const vpWidth = vv?.width ?? document.documentElement.clientWidth;
+    const vpHeight = vv?.height ?? window.innerHeight;
+    const vpRight = vpLeft + vpWidth;
+    const vpBottom = vpTop + vpHeight;
+    const pad = 8;
+
+    const csParent = getComputedStyle(this.menu);
+    const csSub = getComputedStyle(subcard);
+    const cardInset = clamp(Number.parseFloat(csParent.paddingTop) || 8, 4, 12);
+    const triggerRadiusRaw = Number.parseFloat(getComputedStyle(ownerTrigger).borderTopLeftRadius);
+    const itemRadius = Number.isFinite(triggerRadiusRaw) && triggerRadiusRaw > 0 ? triggerRadiusRaw : 12;
+    const subRadiusRaw = Number.parseFloat(csSub.borderTopLeftRadius);
+    const cardRadius = Number.isFinite(subRadiusRaw) && subRadiusRaw > 0 ? subRadiusRaw : 20;
+
+    // Derive owner row rect directly from parent unscaled geometry so mid-fold reopens never drift.
+    const ownerOffsetTop = getRelativeOffsetTop(ownerTrigger, this.menu) - this.menu.scrollTop;
+    const ownerTop = parentRect.top + ownerOffsetTop;
+    const ownerLeft = parentRect.left + cardInset;
+    const ownerWidth = Math.max(80, ownerTrigger.offsetWidth || (parentRect.width - cardInset * 2));
+    const ownerHeight = Math.max(32, ownerTrigger.offsetHeight || 40);
+    const ownerRight = ownerLeft + ownerWidth;
+
+    const inner = this.ensureSubcardInner(subcard);
+    const maxViewportW = Math.max(160, vpWidth - pad * 2);
+    const availableH = Math.max(84, vpHeight - pad * 2);
+    const scaledMinW = clamp(Math.round(parentRect.width * 1.12), Math.round(parentRect.width), maxViewportW);
+
+    const prevW = subcard.style.width;
+    const prevH = subcard.style.height;
+    const prevMinW = subcard.style.minWidth;
+    const prevMaxW = subcard.style.maxWidth;
+    const prevMaxH = subcard.style.maxHeight;
+    const prevTransform = subcard.style.transform;
+    const prevInnerW = inner.style.width;
+    const prevInnerTransform = inner.style.transform;
+
+    subcard.style.transform = '';
+    subcard.style.width = '';
+    subcard.style.height = '';
+    subcard.style.minWidth = `${scaledMinW}px`;
+    subcard.style.maxWidth = `${Math.min(312, maxViewportW)}px`;
+    subcard.style.maxHeight = `${availableH}px`;
+    inner.style.width = '';
+    inner.style.transform = '';
+
+    const measured = subcard.getBoundingClientRect();
+    const borderY = (Number.parseFloat(csSub.borderTopWidth) || 0) + (Number.parseFloat(csSub.borderBottomWidth) || 0);
+    const naturalH = Math.ceil(Math.max(measured.height, inner.scrollHeight + borderY));
+    const targetWidth = Math.round(clamp(Math.max(measured.width, scaledMinW), scaledMinW, Math.min(312, maxViewportW)));
+    const targetHeight = Math.round(clamp(naturalH, Math.max(ownerHeight + cardInset * 2, 76), availableH));
+
+    subcard.style.minWidth = prevMinW;
+    subcard.style.maxWidth = prevMaxW;
+    subcard.style.maxHeight = prevMaxH || `${availableH}px`;
+    subcard.style.width = prevW;
+    subcard.style.height = prevH;
+    subcard.style.transform = prevTransform;
+    inner.style.width = prevInnerW;
+    inner.style.transform = prevInnerTransform;
+
+    const targetRight = clamp(parentRect.right, vpLeft + pad + targetWidth, vpRight - pad);
+    const targetLeft = Math.round(targetRight - targetWidth);
+    const maxTop = Math.max(vpTop + pad, vpBottom - pad - targetHeight);
+    const targetTop = Math.round(clamp(ownerTop - cardInset, vpTop + pad, maxTop));
+
+    return {
+      parentLeft: parentRect.left,
+      parentTop: parentRect.top,
+      parentWidth: parentRect.width,
+      parentHeight: parentRect.height,
+      parentRight: parentRect.right,
+      ownerLeft,
+      ownerTop,
+      ownerWidth,
+      ownerHeight,
+      ownerRight,
+      pivotY: clamp(ownerTop - parentRect.top, 0, parentRect.height),
+      targetLeft,
+      targetTop,
+      targetWidth,
+      targetHeight,
+      targetRight: targetLeft + targetWidth,
+      cardInset,
+      itemRadius,
+      cardRadius,
+      usePopover: supportsPopover(subcard),
+    };
+  }
+
+  private applySubcardFrame(state: ActiveSubcardState): void {
+    const { subcard, inner, chevronEl, bodyEl, metrics } = state;
+    const unfold = state.unfold;
+    const settled = clamp(unfold, 0, 1);
+
+    // Recede parent menu card behind floating sub-card (5% scale, 20% surface dim).
+    const parentScale = Math.max(0.85, 1 - 0.05 * settled);
+    const parentDim = Math.min(0.4, 0.20 * settled);
+    this.menu.classList.add('is-receding');
+    this.menu.style.transformOrigin = `100% ${metrics.pivotY.toFixed(1)}px`;
+    this.menu.style.transform = parentScale >= 0.9995
+      ? ''
+      : `scale(${parentScale.toFixed(4)})`;
+    this.menu.style.setProperty('--recede-dim', parentDim.toFixed(3));
+
+    const widthT = clamp(settled / 0.3, 0, 1);
+    const outerW = lerp(metrics.parentWidth, metrics.targetWidth, widthT);
+    const inset = metrics.cardInset * (1 - settled);
+    const curW = Math.max(metrics.ownerWidth, outerW - 2 * inset);
+    const curH = clamp(
+      lerp(metrics.ownerHeight, metrics.targetHeight, unfold),
+      metrics.ownerHeight,
+      metrics.targetHeight * 1.03,
+    );
+
+    const curRight = lerp(metrics.ownerRight, metrics.targetRight, settled);
+    const curLeft = curRight - curW;
+    const curTop = lerp(metrics.ownerTop, metrics.targetTop, unfold);
+    const curRadius = clamp(
+      lerp(metrics.itemRadius, metrics.cardRadius, settled),
+      Math.min(metrics.itemRadius, metrics.cardRadius),
+      Math.min(curW, curH) / 2,
+    );
+
+    const desiredHeaderTop = lerp(metrics.ownerTop, metrics.targetTop + metrics.cardInset, settled);
+    const innerDy = desiredHeaderTop - (curTop + metrics.cardInset);
+    const innerDx = -inset;
+
+    const ss = subcard.style;
+    ss.left = `${metrics.targetLeft}px`;
+    ss.top = `${metrics.targetTop}px`;
+    ss.right = 'auto';
+    ss.bottom = 'auto';
+    ss.width = `${curW.toFixed(1)}px`;
+    ss.height = `${curH.toFixed(1)}px`;
+    ss.borderRadius = `${curRadius.toFixed(1)}px`;
+    ss.transform = `translate3d(${(curLeft - metrics.targetLeft).toFixed(2)}px, ${(curTop - metrics.targetTop).toFixed(2)}px, 0)`;
+
+    const glassT = clamp(settled / 0.35, 0, 1);
+    ss.opacity = glassT.toFixed(3);
+
+    inner.style.width = `${outerW.toFixed(1)}px`;
+    inner.style.transform = `translate3d(${innerDx.toFixed(2)}px, ${innerDy.toFixed(2)}px, 0)`;
+
+    if (chevronEl) {
+      chevronEl.style.transform = `rotate(${(settled * 90).toFixed(2)}deg)`;
+    }
+    if (bodyEl) {
+      const bodyOp = clamp((settled - 0.05) / 0.35, 0, 1);
+      bodyEl.style.opacity = bodyOp.toFixed(3);
+    }
+  }
+
+  private runSubcardSpring(): void {
+    const active = this.activeSubcard;
+    if (!active) return;
+    if (active.frame !== null) {
+      cancelAnimationFrame(active.frame);
+      active.frame = null;
+    }
+
+    const tick = (now: number) => {
+      const state = this.activeSubcard;
+      if (!state || !this.isOpenState) return;
+      const dt = state.lastTimestamp ? clamp((now - state.lastTimestamp) / 1000, 0.001, 0.05) : 1 / 60;
+      state.lastTimestamp = now;
+
+      const target = state.folding ? 0 : 1;
+      const omega = state.folding ? FOLD_OMEGA : UNFOLD_OMEGA;
+      const zeta = state.folding ? FOLD_ZETA : UNFOLD_ZETA;
+      const [nextVal, nextVel] = stepSpring(state.unfold, state.velocity, target, omega, zeta, dt);
+      state.unfold = nextVal;
+      state.velocity = nextVel;
+
+      this.applySubcardFrame(state);
+
+      const done = state.folding
+        ? (state.unfold <= 0.01 && Math.abs(state.velocity) < 0.08)
+        : (Math.abs(1 - state.unfold) < 0.003 && Math.abs(state.velocity) < 0.03);
+
+      if (done) {
+        state.frame = null;
+        if (state.folding) {
+          this.hideSubcardNow(true);
+        } else {
+          state.unfold = 1;
+          state.velocity = 0;
+          state.subcard.classList.remove('is-morphing');
+          state.inner.style.width = `${state.metrics.targetWidth}px`;
+          state.inner.style.transform = '';
+          this.applySubcardFrame(state);
+        }
+        return;
+      }
+
+      state.frame = requestAnimationFrame(tick);
+    };
+
+    active.lastTimestamp = performance.now();
+    active.frame = requestAnimationFrame(tick);
+  }
+
+  openSubmenu(submenuId: string, options: { immediate?: boolean; focusFirstOption?: boolean } = {}): boolean {
+    if (!this.isOpenState) return false;
+    const subcard = document.getElementById(submenuId);
+    const ownerTrigger = Array.from(this.menu.querySelectorAll<HTMLButtonElement>('[data-submenu-toggle]'))
+      .find(btn => btn.getAttribute('aria-controls') === submenuId);
+    if (!subcard || !ownerTrigger || ownerTrigger.hidden) return false;
+
+    // Finish parent open morph cleanly if user taps a submenu row mid-opening.
+    if (this.morphMode === 'open') {
+      this.clearMorphContainerStyles();
+      this.clearTriggerInlineStyles();
+      this.anchor.classList.add('is-trigger-hidden');
+      this.menu.style.width = `${this.layoutMetrics?.cardWidth ?? 216}px`;
+    }
+    this.clearElasticState();
+
+    // Tapping the active subcard while it is open or mid-fold toggles like FlClash _toggleTop.
+    if (this.activeSubcard && this.activeSubcard.subcard === subcard) {
+      if (this.activeSubcard.folding && !options.immediate) {
+        this.activeSubcard.folding = false;
+        this.activeSubcard.subcard.classList.remove('is-closing');
+        this.activeSubcard.subcard.classList.add('is-open', 'is-morphing');
+        this.activeSubcard.ownerTrigger.setAttribute('aria-expanded', 'true');
+        this.activeSubcard.ownerTrigger.classList.add('is-submenu-open', 'is-covered-by-subcard');
+        this.runSubcardSpring();
+        return true;
+      }
+      return true;
+    }
+
+    if (this.activeSubcard) {
+      this.hideSubcardNow(false);
+    }
+
+    const inner = this.ensureSubcardInner(subcard);
+    subcard.hidden = false;
+    subcard.inert = false;
+    subcard.style.opacity = '0';
+
+    if (supportsPopover(subcard) && !subcard.matches(':popover-open')) {
+      try {
+        (subcard as HTMLElement & { showPopover: () => void }).showPopover();
+      } catch {
+        // Fallback to z-index fixed positioning when Top Layer is unavailable.
+      }
+    }
+
+    const metrics = this.measureSubcardLayout(subcard, ownerTrigger);
+    if (!metrics) {
+      subcard.hidden = true;
+      subcard.inert = true;
+      return false;
+    }
+
+    ownerTrigger.setAttribute('aria-expanded', 'true');
+    ownerTrigger.classList.add('is-submenu-open', 'is-covered-by-subcard');
+
+    const headerBtn = subcard.querySelector<HTMLButtonElement>('[data-submenu-close]');
+    const chevronEl = headerBtn?.querySelector<HTMLElement>('.header-overflow-chevron') ?? null;
+    const bodyEl = subcard.querySelector<HTMLElement>('.header-overflow-subcard-body');
+
+    const immediate = Boolean(options.immediate || prefersReducedMotion());
+    const state: ActiveSubcardState = {
+      subcard,
+      inner,
+      headerBtn,
+      chevronEl,
+      bodyEl,
+      ownerTrigger,
+      unfold: immediate ? 1 : 0,
+      velocity: 0,
+      folding: false,
+      frame: null,
+      lastTimestamp: 0,
+      metrics,
+    };
+    this.activeSubcard = state;
+
+    subcard.classList.remove('is-closing');
+    subcard.classList.add('is-open');
+    if (!immediate) {
+      subcard.classList.add('is-morphing');
+    }
+
+    this.applySubcardFrame(state);
+
+    if (immediate) {
+      inner.style.width = `${metrics.targetWidth}px`;
+      inner.style.transform = '';
+      if (bodyEl) bodyEl.style.opacity = '1';
+      subcard.style.opacity = '1';
+    } else {
+      this.runSubcardSpring();
+    }
+
+    if (options.focusFirstOption) {
+      const items = getItemsInContainer(subcard);
+      const selected = items.find(el => el.getAttribute('aria-checked') === 'true') ?? items[1] ?? items[0];
+      selected?.focus({ preventScroll: true });
+    }
+    return true;
+  }
+
+  closeSubmenu(immediate = false, restoreFocus = true): boolean {
+    const active = this.activeSubcard;
+    if (!active) return false;
+    if (immediate || prefersReducedMotion()) {
+      this.hideSubcardNow(restoreFocus);
+      return true;
+    }
+    if (active.folding) return true;
+
+    active.folding = true;
+    active.subcard.classList.remove('is-open');
+    active.subcard.classList.add('is-closing', 'is-morphing');
+    active.ownerTrigger.setAttribute('aria-expanded', 'false');
+    active.ownerTrigger.classList.remove('is-submenu-open');
+    this.runSubcardSpring();
+    return true;
+  }
+
+  toggleTopSubcard(): void {
+    const active = this.activeSubcard;
+    if (!active) return;
+    if (active.folding) {
+      active.folding = false;
+      active.subcard.classList.remove('is-closing');
+      active.subcard.classList.add('is-open', 'is-morphing');
+      active.ownerTrigger.setAttribute('aria-expanded', 'true');
+      active.ownerTrigger.classList.add('is-submenu-open', 'is-covered-by-subcard');
+      this.runSubcardSpring();
+      return;
+    }
+    this.closeSubmenu(false, true);
+  }
+
   private hideNow(): void {
+    this.hideSubcardNow(false);
     this.clearMorphContainerStyles();
     this.clearElasticState();
     this.clearTriggerInlineStyles();
@@ -333,6 +859,11 @@ class OverflowMenuInstance {
   measureAndPosition(): MenuLayoutMetrics | null {
     const triggerRect = readUntransformedRect(this.trigger);
     if (!triggerRect.width || !triggerRect.height) return null;
+    const pillWrap = this.trigger.closest<HTMLElement>('.logs-action-pill');
+    const coverRect = pillWrap ? readUntransformedRect(pillWrap) : triggerRect;
+    const alignRight = Math.max(triggerRect.right, coverRect.right);
+    const alignTop = Math.min(triggerRect.top, coverRect.top);
+    const alignBottom = Math.max(triggerRect.bottom, coverRect.bottom);
 
     const vv = window.visualViewport;
     const vpLeft = vv?.offsetLeft ?? 0;
@@ -362,15 +893,15 @@ class OverflowMenuInstance {
     const cardHeight = Math.round(clamp(naturalHeight, Math.max(44, triggerRect.height), availableHeight));
 
     const maxLeft = Math.max(vpLeft + pad, vpRight - pad - cardWidth);
-    const cardLeft = Math.round(clamp(triggerRect.right - cardWidth, vpLeft + pad, maxLeft));
+    const cardLeft = Math.round(clamp(alignRight - cardWidth, vpLeft + pad, maxLeft));
 
-    const spaceBelowFromTop = vpBottom - pad - triggerRect.top;
-    const spaceAboveFromBottom = triggerRect.bottom - (vpTop + pad);
+    const spaceBelowFromTop = vpBottom - pad - alignTop;
+    const spaceAboveFromBottom = alignBottom - (vpTop + pad);
     const opensUp = spaceBelowFromTop < cardHeight && spaceAboveFromBottom > spaceBelowFromTop;
 
     const rawTop = opensUp
-      ? triggerRect.bottom - cardHeight
-      : triggerRect.top;
+      ? alignBottom - cardHeight
+      : alignTop;
     const maxTop = Math.max(vpTop + pad, vpBottom - pad - cardHeight);
     const cardTop = Math.round(clamp(rawTop, vpTop + pad, maxTop));
 
@@ -380,7 +911,7 @@ class OverflowMenuInstance {
       ? Math.min(Math.min(triggerRect.width, triggerRect.height) / 2, triggerRadiusRaw)
       : Math.min(triggerRect.width, triggerRect.height) / 2;
     const targetRadiusRaw = Number.parseFloat(cs.borderTopLeftRadius);
-    const targetRadius = Number.isFinite(targetRadiusRaw) && targetRadiusRaw > 0 ? targetRadiusRaw : 16;
+    const targetRadius = Number.isFinite(targetRadiusRaw) && targetRadiusRaw > 0 ? targetRadiusRaw : 20;
 
     this.menu.classList.toggle('opens-up', opensUp);
     this.menu.classList.add('covers-anchor');
@@ -423,6 +954,14 @@ class OverflowMenuInstance {
 
   repositionStatic(): void {
     if (!this.isOpenState || this.morphMode !== null) return;
+    if (this.activeSubcard) {
+      const m = this.measureSubcardLayout(this.activeSubcard.subcard, this.activeSubcard.ownerTrigger);
+      if (m) {
+        this.activeSubcard.metrics = m;
+        this.applySubcardFrame(this.activeSubcard);
+      }
+      return;
+    }
     this.measureAndPosition();
   }
 
@@ -567,6 +1106,8 @@ class OverflowMenuInstance {
   }
 
   private startCloseMorph(): void {
+    // Capture current geometry before resetting receding scale if a sub-card was active.
+    this.hideSubcardNow(false);
     const m = this.measureAndPosition() || this.layoutMetrics;
     if (!m || prefersReducedMotion()) {
       this.hideNow();
@@ -737,6 +1278,7 @@ class OverflowMenuInstance {
       return;
     }
     this.onWillOpen(this);
+    this.hideSubcardNow(false);
     const interruptedWasClose = this.morphMode === 'close';
     const interrupted = interruptedWasClose ? this.morphState : null;
     if (this.morphMode !== null) {
@@ -787,7 +1329,7 @@ class OverflowMenuInstance {
   }
 
   close(options: { immediate?: boolean; restoreFocus?: boolean } = {}): void {
-    if (!this.isOpenState && this.menu.hidden) return;
+    if (!this.isOpenState && this.menu.hidden && !this.activeSubcard) return;
     this.isOpenState = false;
     this.trigger.classList.remove('is-open');
     this.trigger.setAttribute('aria-expanded', 'false');
@@ -806,17 +1348,40 @@ class OverflowMenuInstance {
   }
 
   handleMenuKeydown(event: KeyboardEvent): void {
-    const items = this.getItems();
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      this.close({ restoreFocus: true });
+      if (this.activeSubcard && !this.activeSubcard.folding) {
+        this.closeSubmenu(false, true);
+      } else {
+        this.close({ restoreFocus: true });
+      }
       return;
     }
     if (event.key === 'Tab') {
       this.close({ immediate: true });
       return;
     }
+    if (
+      event.key === 'ArrowRight'
+      && !this.activeSubcard
+      && document.activeElement instanceof HTMLButtonElement
+      && document.activeElement.hasAttribute('data-submenu-toggle')
+    ) {
+      const targetId = document.activeElement.getAttribute('aria-controls');
+      if (targetId) {
+        event.preventDefault();
+        this.openSubmenu(targetId, { focusFirstOption: true });
+      }
+      return;
+    }
+    if (event.key === 'ArrowLeft' && this.activeSubcard && !this.activeSubcard.folding) {
+      event.preventDefault();
+      this.closeSubmenu(false, true);
+      return;
+    }
+
+    const items = this.getItems();
     if (!items.length) return;
     const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
     if (event.key === 'ArrowDown') {
@@ -853,101 +1418,24 @@ export function setupHeaderOverflowMenus(options: HeaderOverflowMenusOptions = {
     }
   };
 
-  // Submenu accordion animation state
-  const submenuAnims = new WeakMap<HTMLElement, { anim: Animation; fade: Animation; cleanup: () => void }>();
-
-  const stopSubmenuAnim = (submenu: HTMLElement) => {
-    const active = submenuAnims.get(submenu);
-    if (!active) return;
-    active.anim.onfinish = null;
-    active.anim.cancel();
-    active.fade.cancel();
-    active.cleanup();
-    submenuAnims.delete(submenu);
-  };
-
-  const setSubmenuExpanded = (submenuId: string, expand: boolean, immediate = false) => {
-    const toggleBtn = document.querySelector<HTMLButtonElement>(`[data-submenu-toggle][aria-controls="${submenuId}"]`);
-    const submenu = document.getElementById(submenuId);
-    if (!submenu || !toggleBtn) return;
-
-    const currentlyExpanded = toggleBtn.getAttribute('aria-expanded') === 'true';
-    if (currentlyExpanded === expand) return;
-
-    toggleBtn.setAttribute('aria-expanded', String(expand));
-    toggleBtn.classList.toggle('is-submenu-open', expand);
-
-    stopSubmenuAnim(submenu);
-    if (immediate || prefersReducedMotion() || !submenu.animate) {
-      submenu.hidden = !expand;
-      return;
+  // Clone all LOG_LEVELS radio rows BEFORE ensureFallbackSvgIcons runs so icons render cleanly.
+  const levelAllRow = document.querySelector<HTMLButtonElement>('#log-submenu-level [data-log-level="all"]');
+  if (levelAllRow?.parentElement && levelAllRow.parentElement.querySelectorAll('[data-log-level]').length === 1) {
+    for (const level of LOG_LEVELS) {
+      const radio = levelAllRow.cloneNode(true) as HTMLButtonElement;
+      radio.dataset.logLevel = level.value;
+      radio.classList.remove('is-selected');
+      radio.setAttribute('aria-checked', 'false');
+      const labelSpan = radio.querySelector<HTMLElement>('.header-overflow-item-label') || radio.querySelector('span');
+      if (labelSpan) labelSpan.textContent = level.text;
+      levelAllRow.parentElement.appendChild(radio);
     }
-
-    const logsInstance = instances.get('logs-overflow-menu');
-    let fromH = submenu.hidden ? 0 : submenu.getBoundingClientRect().height;
-    if (expand) {
-      submenu.hidden = false;
-      submenu.style.height = 'auto';
-    }
-    const toH = expand ? submenu.scrollHeight : 0;
-    if (!expand && fromH <= 0) {
-      submenu.hidden = true;
-      return;
-    }
-    if (Math.abs(toH - fromH) < 1) {
-      submenu.hidden = !expand;
-      return;
-    }
-
-    const prevOverflow = submenu.style.overflow;
-    const prevHeight = submenu.style.height;
-    submenu.style.overflow = 'clip';
-    const timing: KeyframeAnimationOptions = {
-      duration: expand ? 210 : 175,
-      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-      fill: 'both',
-    };
-
-    const anim = submenu.animate(
-      [{ height: `${fromH}px` }, { height: `${toH}px` }],
-      timing,
-    );
-    const fade = submenu.animate(
-      expand
-        ? [{ opacity: 0.15 }, { opacity: 1 }]
-        : [{ opacity: 1 }, { opacity: 0.92, offset: 0.48 }, { opacity: 0, offset: 1 }],
-      timing,
-    );
-
-    const cleanup = () => {
-      submenu.style.overflow = prevOverflow;
-      submenu.style.height = prevHeight;
-    };
-
-    submenuAnims.set(submenu, { anim, fade, cleanup });
-    anim.onfinish = () => {
-      if (submenuAnims.get(submenu)?.anim !== anim) return;
-      submenu.hidden = !expand;
-      anim.cancel();
-      fade.cancel();
-      cleanup();
-      submenuAnims.delete(submenu);
-      logsInstance?.repositionStatic();
-    };
-    requestAnimationFrame(() => logsInstance?.repositionStatic());
-  };
-
-  const collapseAllSubmenus = (immediate = true) => {
-    for (const toggle of Array.from(document.querySelectorAll<HTMLElement>('[data-submenu-toggle]'))) {
-      const targetId = toggle.getAttribute('aria-controls');
-      if (targetId) setSubmenuExpanded(targetId, false, immediate);
-    }
-  };
+  }
 
   const anchors = Array.from(document.querySelectorAll<HTMLElement>('.header-overflow-anchor'));
   for (const anchor of anchors) {
     const trigger = anchor.querySelector<HTMLElement>('.header-overflow-trigger');
-    const menu = anchor.querySelector<HTMLElement>('.header-overflow-menu');
+    const menu = anchor.querySelector<HTMLElement>('.header-overflow-menu:not(.header-overflow-subcard)');
     if (!trigger || !menu || !menu.id) continue;
 
     ensureFallbackSvgIcons(anchor, options.renderIcons);
@@ -959,11 +1447,6 @@ export function setupHeaderOverflowMenus(options: HeaderOverflowMenusOptions = {
       opening => {
         for (const other of instances.values()) {
           if (other !== opening && other.isOpen()) other.close({ immediate: true });
-        }
-      },
-      closed => {
-        if (closed.id === 'logs-overflow-menu') {
-          collapseAllSubmenus(true);
         }
       },
     );
@@ -1005,52 +1488,77 @@ export function setupHeaderOverflowMenus(options: HeaderOverflowMenusOptions = {
     menu.addEventListener('click', event => {
       const target = event.target instanceof Element ? event.target : null;
 
-      // 1. Submenu accordion toggles stay open & collapse siblings cleanly.
+      // Receding parent menu acts like an overlay backdrop: any tap folds the active subcard.
+      if (instance.hasSubcardOpen()) {
+        event.stopPropagation();
+        instance.closeSubmenu(false, true);
+        return;
+      }
+
       const submenuToggle = target?.closest<HTMLButtonElement>('[data-submenu-toggle]');
       if (submenuToggle && menu.contains(submenuToggle)) {
         event.stopPropagation();
         const targetId = submenuToggle.getAttribute('aria-controls') || '';
-        const nextOpen = submenuToggle.getAttribute('aria-expanded') !== 'true';
-        for (const sibling of Array.from(menu.querySelectorAll<HTMLButtonElement>('[data-submenu-toggle]'))) {
-          if (sibling === submenuToggle) continue;
-          const siblingId = sibling.getAttribute('aria-controls');
-          if (siblingId && sibling.getAttribute('aria-expanded') === 'true') {
-            setSubmenuExpanded(siblingId, false, false);
-          }
-        }
-        setSubmenuExpanded(targetId, nextOpen, false);
+        if (targetId) instance.openSubmenu(targetId, { focusFirstOption: false });
         return;
       }
 
-      // 2. Radio filter items inside submenus apply immediately & keep menu open.
-      const radioItem = target?.closest<HTMLButtonElement>('[role="menuitemradio"]');
-      if (radioItem && menu.contains(radioItem)) {
-        event.stopPropagation();
-        if (radioItem.disabled || radioItem.getAttribute('aria-disabled') === 'true') return;
-        const sessionVal = radioItem.dataset.logSession as 'all' | 'current' | undefined;
-        const levelVal = radioItem.dataset.logLevel;
-        if (sessionVal) {
-          setLogFilterValues({ session: sessionVal });
-          options.onLogSessionChange?.(sessionVal);
-        } else if (levelVal) {
-          setLogFilterValues({ level: levelVal });
-          options.onLogLevelChange?.(logLevelFilter(levelVal));
-        }
-        return;
-      }
-
-      // 3. Standard action items execute & dismiss the menu with return morph.
       const item = target?.closest<HTMLButtonElement>('[role="menuitem"]');
       if (!item || item.disabled || item.getAttribute('aria-disabled') === 'true') return;
       instance.close();
     }, { signal });
+
+    // Bind sibling floating subcards owned by this parent menu.
+    const subcards = Array.from(
+      anchor.querySelectorAll<HTMLElement>(`.header-overflow-subcard[data-parent-menu="${menu.id}"]`),
+    );
+    for (const subcard of subcards) {
+      if (supportsPopover(subcard) && !subcard.hasAttribute('popover')) {
+        subcard.setAttribute('popover', 'manual');
+      }
+      subcard.hidden = true;
+      subcard.inert = true;
+
+      subcard.addEventListener('keydown', event => {
+        instance.handleMenuKeydown(event);
+      }, { signal });
+
+      subcard.addEventListener('click', event => {
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target) return;
+
+        const closeHeader = target.closest<HTMLButtonElement>('[data-submenu-close]');
+        if (closeHeader && subcard.contains(closeHeader)) {
+          event.stopPropagation();
+          instance.toggleTopSubcard();
+          return;
+        }
+
+        const radioItem = target.closest<HTMLButtonElement>('[role="menuitemradio"]');
+        if (radioItem && subcard.contains(radioItem)) {
+          event.stopPropagation();
+          if (radioItem.disabled || radioItem.getAttribute('aria-disabled') === 'true') return;
+          const sessionVal = radioItem.dataset.logSession as 'all' | 'current' | undefined;
+          const levelVal = radioItem.dataset.logLevel;
+          if (sessionVal) {
+            setLogFilterValues({ session: sessionVal });
+            options.onLogSessionChange?.(sessionVal);
+          } else if (levelVal) {
+            setLogFilterValues({ level: levelVal });
+            options.onLogLevelChange?.(logLevelFilter(levelVal));
+          }
+          instance.close();
+          return;
+        }
+      }, { signal });
+    }
   }
 
   document.addEventListener('pointerdown', event => {
     const target = event.target instanceof Node ? event.target : null;
     for (const instance of instances.values()) {
       if (!instance.isOpen()) continue;
-      if (target && (instance.menu.contains(target) || instance.trigger.contains(target))) continue;
+      if (instance.containsEventTarget(target)) continue;
       instance.close();
     }
   }, { capture: true, signal });
@@ -1072,14 +1580,20 @@ export function setupHeaderOverflowMenus(options: HeaderOverflowMenusOptions = {
     if (!(event.target instanceof Element)) return;
     for (const instance of instances.values()) {
       if (!instance.isOpen()) continue;
-      if (instance.menu.contains(event.target) || !event.target.contains(instance.anchor)) continue;
+      if (
+        instance.menu.contains(event.target)
+        || instance.getActiveSubcardElement()?.contains(event.target)
+        || !event.target.contains(instance.anchor)
+      ) {
+        continue;
+      }
       if (instance.hasScrolledAncestor(event.target)) {
         instance.close();
       }
     }
   }, { capture: true, passive: true, signal });
 
-  // Logs Header: merged pill, leftward search bar, submenu filter state, and source toggle
+  // Logs Header: merged pill, leftward search bar, sub-card filter state, and source toggle
   const logsHeader = document.querySelector<HTMLElement>('#logs .logs-header');
   const logsActionPill = document.getElementById('logs-action-pill');
   const searchInline = document.getElementById('log-search-inline');
@@ -1098,17 +1612,6 @@ export function setupHeaderOverflowMenus(options: HeaderOverflowMenusOptions = {
   const diagnosticBundleBtn = document.getElementById('btn-diagnostic-bundle') as HTMLButtonElement | null;
   const sessionSubmenuToggleBtn = document.getElementById('btn-log-submenu-session') as HTMLButtonElement | null;
 
-  const allLevels = document.querySelector<HTMLButtonElement>('#log-submenu-level [data-log-level="all"]');
-  if (allLevels?.parentElement && allLevels.parentElement.childElementCount === 1) {
-    for (const level of LOG_LEVELS) {
-      const radio = allLevels.cloneNode(true) as HTMLButtonElement;
-      radio.dataset.logLevel = level.value;
-      radio.classList.remove('is-selected');
-      radio.setAttribute('aria-checked', 'false');
-      radio.querySelector('span')!.textContent = level.text;
-      allLevels.parentElement.appendChild(radio);
-    }
-  }
   if (logsHeader) ensureFallbackSvgIcons(logsHeader, options.renderIcons);
 
   let searchOpen = Boolean(logsHeader?.classList.contains('is-search-expanded'));
@@ -1221,7 +1724,10 @@ export function setupHeaderOverflowMenus(options: HeaderOverflowMenusOptions = {
     if (sessionSubmenuToggleBtn) {
       sessionSubmenuToggleBtn.hidden = routerSourceMode === 'router';
       if (routerSourceMode === 'router') {
-        setSubmenuExpanded('log-submenu-session', false, true);
+        const logsInstance = instances.get('logs-overflow-menu');
+        if (logsInstance?.getActiveSubcardElement()?.id === 'log-submenu-session') {
+          logsInstance.closeSubmenu(true, false);
+        }
       }
     }
   };
@@ -1285,9 +1791,10 @@ export function setupHeaderOverflowMenus(options: HeaderOverflowMenusOptions = {
     setLogSearchOpen,
     isLogSearchOpen: () => searchOpen,
     setLogFiltersOpen: open => {
+      const logsInstance = instances.get('logs-overflow-menu');
       if (open) {
-        instances.get('logs-overflow-menu')?.open('none');
-        setSubmenuExpanded('log-submenu-level', true, false);
+        logsInstance?.open('none');
+        logsInstance?.openSubmenu('log-submenu-level', { immediate: false });
       } else {
         closeAll(false);
       }

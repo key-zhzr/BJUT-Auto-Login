@@ -83,23 +83,53 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
     contain: layout style paint;
   }
 
-  :root[data-theme] body.is-android #main-content > .page.page-prewarm:not(.active) {
+  :root[data-theme] body.is-android #main-content > #logs.page:not(.active):not(.page-slide-leave-left):not(.page-slide-leave-right) {
+    top: 0;
+    left: 0;
+    width: 100%;
+    max-width: none !important;
+    height: 100%;
+    max-height: 100%;
+    margin: 0 !important;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  :root[data-theme] body.is-android #main-content > .page.page-prewarm:not(.active):not(.page-slide-leave-left):not(.page-slide-leave-right) {
     height: auto;
+    max-height: none;
     overflow: visible;
+    contain: layout style;
     content-visibility: visible;
     visibility: visible;
-    opacity: 0.001;
+    opacity: 0.005;
     pointer-events: none;
-    z-index: -1;
+    z-index: 5;
+    will-change: transform;
+    transform: translate3d(0, 0, 0);
+  }
+
+  :root[data-theme] body.is-android #main-content > #logs.page.page-prewarm:not(.active):not(.page-slide-leave-left):not(.page-slide-leave-right) {
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    max-height: 100%;
+    overflow: visible;
   }
 
   :root[data-theme] body.is-android #main-content.is-page-sliding > .page:not(#billing-center) {
-    contain: layout style;
+    contain: layout style paint;
+    overflow: clip;
+    overflow-clip-margin: 96px;
   }
 
   :root[data-theme] body.is-android #main-content.is-nav-settling > .page.active:not(#billing-center) {
     will-change: transform;
-    contain: layout style;
+    contain: layout style paint;
+    overflow: clip;
+    overflow-clip-margin: 96px;
   }
 
   :root[data-theme] body.is-android #main-content.is-page-slide-prep > .page:is(.page-slide-from-right, .page-slide-from-left, .page-slide-leave-left, .page-slide-leave-right),
@@ -748,6 +778,16 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
     :root[data-theme]:not([data-theme="winui"]) body:not(.is-desktop) :is(#nav, .billing-mobile-nav) .nav-liquid-droplet {
       -webkit-backdrop-filter: blur(1px);
       backdrop-filter: var(--dock-lens-backdrop, blur(1px));
+    }
+
+    :root[data-theme]:not([data-theme="winui"]) body.is-android :is(#nav, .billing-mobile-nav).is-fast-flight .nav-liquid-droplet {
+      -webkit-backdrop-filter: blur(2px) saturate(1.18);
+      backdrop-filter: blur(2px) saturate(1.18);
+    }
+
+    :root[data-theme]:not([data-theme="winui"]) body.is-android :is(#nav, .billing-mobile-nav).is-fast-flight .nav-liquid-bar-surface {
+      -webkit-backdrop-filter: blur(8px) saturate(1.22);
+      backdrop-filter: blur(8px) saturate(1.22);
     }
   }
 

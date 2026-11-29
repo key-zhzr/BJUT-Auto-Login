@@ -1,0 +1,599 @@
+/*
+ * FlClash modal visuals, asymmetric zoom/slide animations, grouped inset form
+ * cards, and mobile bottom sheets scoped strictly to `:root[data-theme="basic"]`.
+ * `#onboarding-dialog` / `.onboarding-overlay` stay completely excluded.
+ */
+
+:root[data-theme="basic"] {
+  --basic-modal-scrim: rgba(2, 6, 18, calc(0.56 * var(--basic-modal-scrim-alpha, 1)));
+  --basic-modal-surface: #192437;
+  --basic-modal-border: rgba(255, 255, 255, 0.11);
+  --basic-modal-top-highlight: rgba(255, 255, 255, 0.08);
+  --basic-modal-shadow:
+    0 24px 60px rgba(2, 6, 23, 0.56),
+    0 6px 20px rgba(2, 6, 23, 0.34);
+  --basic-modal-sheet-shadow: 0 -14px 40px rgba(2, 6, 23, 0.44);
+  --basic-modal-group-bg: rgba(255, 255, 255, 0.055);
+  --basic-modal-group-solid: #263144;
+  --basic-modal-group-border: rgba(255, 255, 255, 0.08);
+  --basic-modal-hairline: rgba(255, 255, 255, 0.09);
+  --basic-modal-pill-secondary-bg: rgba(255, 255, 255, 0.09);
+  --basic-modal-pill-secondary-hover: rgba(255, 255, 255, 0.14);
+  --basic-modal-grabber: rgba(226, 232, 240, 0.34);
+}
+
+:root[data-theme="basic"][data-color-scheme="light"] {
+  --basic-modal-scrim: rgba(15, 23, 42, calc(0.36 * var(--basic-modal-scrim-alpha, 1)));
+  --basic-modal-surface: #ffffff;
+  --basic-modal-border: rgba(15, 23, 42, 0.09);
+  --basic-modal-top-highlight: rgba(255, 255, 255, 0.92);
+  --basic-modal-shadow:
+    0 22px 54px rgba(15, 23, 42, 0.18),
+    0 4px 16px rgba(15, 23, 42, 0.08);
+  --basic-modal-sheet-shadow: 0 -12px 34px rgba(15, 23, 42, 0.14);
+  --basic-modal-group-bg: #f1f5f9;
+  --basic-modal-group-solid: #f1f5f9;
+  --basic-modal-group-border: rgba(15, 23, 42, 0.075);
+  --basic-modal-hairline: rgba(15, 23, 42, 0.085);
+  --basic-modal-pill-secondary-bg: rgba(15, 23, 42, 0.065);
+  --basic-modal-pill-secondary-hover: rgba(15, 23, 42, 0.11);
+  --basic-modal-grabber: rgba(15, 23, 42, 0.22);
+}
+
+@keyframes basicModalOpen {
+  0% {
+    opacity: 0;
+    transform: scale(1.18);
+  }
+  55% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes basicSheetOpen {
+  0% {
+    transform: translate3d(0, 100%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Blur-free scrim & crisp elevation surface */
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) {
+  background: var(--basic-modal-scrim);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transition:
+    opacity 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s linear 0s;
+}
+
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay).hidden,
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay).is-closing {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 190ms cubic-bezier(0.32, 0, 0.67, 0),
+    visibility 0s linear 190ms;
+}
+
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content,
+:root[data-theme="basic"] body.is-android .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content {
+  border: 1px solid var(--basic-modal-border);
+  border-radius: 26px;
+  padding: 22px 22px 20px;
+  background: var(--basic-modal-surface);
+  color: var(--theme-text);
+  box-shadow:
+    var(--basic-modal-shadow),
+    inset 0 1px 0 var(--basic-modal-top-highlight);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transform-origin: center center;
+  transform: scale(1);
+  opacity: 1;
+  animation: basicModalOpen 310ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  transition: none;
+}
+
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay).hidden .modal-content,
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay).is-closing .modal-content {
+  animation: none;
+  transform: scale(0.96);
+  opacity: 0;
+  transition:
+    transform 190ms cubic-bezier(0.32, 0, 0.67, 0),
+    opacity 175ms cubic-bezier(0.32, 0, 0.67, 0);
+}
+
+/* Modal typography */
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="alert"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content h3 {
+  margin-bottom: 0.7rem;
+  font-size: 1.08rem;
+  font-weight: 700;
+  text-align: left;
+  letter-spacing: -0.01em;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="alert"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-lead {
+  color: var(--theme-text-muted);
+  font-size: 0.9rem;
+  line-height: 1.55;
+  text-align: left;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not([data-basic-modal-custom-header="true"]):not(#onboarding-dialog):not(.onboarding-overlay) .modal-content > h2,
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not([data-basic-modal-custom-header="true"]):not(#onboarding-dialog):not(.onboarding-overlay) .modal-content > h3,
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"] .update-modal-header h3 {
+  margin-bottom: 1rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: -0.01em;
+}
+
+/* FlClash full-pill modal actions */
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: stretch;
+  margin-top: 18px;
+}
+
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-actions:not(.security-actions):not(.alipay-payment-modal-actions):not(#update-modal-actions) > .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-actions.security-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-actions.security-actions > .btn,
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .alipay-payment-modal-actions > .btn,
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) #update-modal-actions > .btn,
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .config-qr-close {
+  min-height: 42px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content .btn-secondary {
+  border: 1px solid var(--basic-modal-group-border);
+  background: var(--basic-modal-pill-secondary-bg);
+  color: var(--theme-text);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme="basic"] body:not(.is-android) .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content .btn-secondary:hover {
+    background: var(--basic-modal-pill-secondary-hover);
+  }
+}
+
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content .btn-primary {
+  border-color: transparent;
+  background: var(--accent-color, var(--primary-color));
+  color: var(--accent-contrast, #ffffff);
+  box-shadow: 0 4px 14px rgba(var(--accent-rgb, var(--primary-rgb)), 0.28);
+}
+
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content #btn-confirm-delete {
+  border-color: transparent;
+  background: var(--error, #ef4444);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(239, 68, 68, 0.28);
+}
+
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .alipay-payment-modal-header > .btn-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--basic-modal-group-border);
+  background: var(--basic-modal-pill-secondary-bg);
+  color: var(--theme-text);
+}
+
+/* Grouped inset form cards: compact modals */
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 50px;
+  margin: 0;
+  padding: 6px 16px;
+  background: var(--basic-modal-group-bg);
+  border-left: 1px solid var(--basic-modal-group-border);
+  border-right: 1px solid var(--basic-modal-group-border);
+  overflow: visible;
+  transition: background-color 140ms ease;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group:focus-within {
+  background: color-mix(in srgb, var(--accent-color, var(--primary-color)) 9%, var(--basic-modal-group-bg));
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group[hidden] {
+  display: none !important;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group:not(.form-group:not([hidden]) + .form-group) {
+  border-top: 1px solid var(--basic-modal-group-border);
+  border-top-left-radius: 18px;
+  border-top-right-radius: 18px;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group:not(:has(+ .form-group:not([hidden]))) {
+  border-bottom: 1px solid var(--basic-modal-group-border);
+  border-bottom-left-radius: 18px;
+  border-bottom-right-radius: 18px;
+  margin-bottom: 12px;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group:not([hidden]) + .form-group:not([hidden])::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 1px;
+  background: var(--basic-modal-hairline);
+  pointer-events: none;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group > label {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: var(--theme-text);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group > label:has(> input:not([type="checkbox"]):not([type="radio"])) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group input:not([type="checkbox"]):not([type="radio"]) {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 8px 0;
+  border: none !important;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--theme-text);
+  font-size: 0.92rem;
+  text-align: right;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group input:not([type="checkbox"]):not([type="radio"]):focus {
+  border: none !important;
+  box-shadow: none !important;
+  outline: none;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group:not(:has(label)) input:not([type="checkbox"]):not([type="radio"]) {
+  text-align: left;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .password-input-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .password-input-wrap input {
+  padding-right: 0;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .password-input-wrap .toggle-password {
+  position: relative;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  transform: none;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  margin-right: -4px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--theme-text-muted);
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .toggle-password::after {
+  box-shadow: 0 0 0 2px var(--basic-modal-group-solid);
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] fieldset {
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--basic-modal-group-border);
+  border-radius: 18px;
+  background: var(--basic-modal-group-bg);
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] fieldset legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--theme-text-muted);
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] fieldset .transfer-choices {
+  clear: left;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .custom-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 66%;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .custom-select-trigger {
+  min-height: 34px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 4px 2px;
+  justify-content: flex-end;
+  gap: 6px;
+  text-align: right;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group.webvpn-sms:not([hidden]) {
+  flex-wrap: wrap;
+  padding-block: 10px;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .image-captcha-picture {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 18px;
+  border: 1px solid var(--basic-modal-group-border);
+  background: var(--basic-modal-group-bg);
+}
+
+/* Grouped inset surfaces: complex forms */
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] .profile-form-grid,
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] .profile-auto-login-types,
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] #router-connection-settings,
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] .router-editor-grid,
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] .router-sync-accounts,
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] .network-trust-add-form,
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] .network-trust-list-content {
+  border: 1px solid var(--basic-modal-group-border);
+  border-radius: 18px;
+  background: var(--basic-modal-group-bg);
+  padding: 14px;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] .network-profile-modal-content > form > .form-group {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--basic-modal-group-border);
+  border-radius: 18px;
+  background: var(--basic-modal-group-bg);
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] .profile-form-grid {
+  margin-bottom: 12px;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] .network-trust-list-content {
+  padding: 4px 10px;
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] .network-trust-list-item {
+  border-bottom-color: var(--basic-modal-hairline);
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] #router-connection-settings > summary {
+  font-weight: 600;
+}
+
+/* Mobile / narrow bottom sheet mode */
+@media (max-width: 768px) {
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay) {
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content,
+  :root[data-theme="basic"] body.is-android .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - max(24px, var(--safe-top) + 12px));
+    margin: 0;
+    padding: 10px 18px calc(18px + var(--safe-bottom));
+    border-radius: 26px 26px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    box-shadow:
+      var(--basic-modal-sheet-shadow),
+      inset 0 1px 0 var(--basic-modal-top-highlight);
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+    animation: basicSheetOpen 320ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+    transition: none;
+  }
+
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).hidden .modal-content,
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).is-closing .modal-content {
+    animation: none;
+    transform: translate3d(0, 100%, 0);
+    opacity: 1;
+    transition: transform 210ms cubic-bezier(0.32, 0, 0.67, 0);
+  }
+
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).is-modal-dragging {
+    transition: none !important;
+  }
+
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).is-modal-dragging .modal-content {
+    animation: none !important;
+    transition: none !important;
+    will-change: transform;
+  }
+
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).is-modal-snapping .modal-content {
+    animation: none !important;
+    transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+  }
+
+  :root[data-theme="basic"] .basic-sheet-grabber {
+    display: flex;
+    justify-content: center;
+    padding: 2px 0 10px;
+    touch-action: none;
+    cursor: grab;
+  }
+
+  :root[data-theme="basic"] .basic-sheet-grabber > span {
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--basic-modal-grabber);
+  }
+
+  :root[data-theme="basic"] .basic-sheet-header {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr) 40px;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+    touch-action: none;
+  }
+
+  :root[data-theme="basic"] .basic-sheet-header > h2,
+  :root[data-theme="basic"] .basic-sheet-header > h3 {
+    margin: 0 !important;
+    font-size: 1.04rem;
+    font-weight: 700;
+    line-height: 1.3;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :root[data-theme="basic"] .basic-sheet-spacer {
+    width: 38px;
+    height: 38px;
+    display: block;
+  }
+
+  :root[data-theme="basic"] .basic-sheet-icon-btn,
+  :root[data-theme="basic"] body.is-android .basic-sheet-icon-btn {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0 !important;
+    border-radius: 50% !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    line-height: 1;
+  }
+
+  :root[data-theme="basic"] .basic-sheet-icon-btn.is-close {
+    border: 1px solid var(--basic-modal-group-border) !important;
+    background: var(--basic-modal-pill-secondary-bg) !important;
+    color: var(--theme-text) !important;
+    box-shadow: none !important;
+  }
+
+  :root[data-theme="basic"] .basic-sheet-icon-btn.is-confirm {
+    border: 1px solid transparent !important;
+    background: var(--accent-color, var(--primary-color)) !important;
+    color: var(--accent-contrast, #ffffff) !important;
+    box-shadow: 0 4px 12px rgba(var(--accent-rgb, var(--primary-rgb)), 0.32) !important;
+  }
+
+  :root[data-theme="basic"] .basic-sheet-btn-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  :root[data-theme="basic"] .basic-sheet-btn-icon {
+    width: 18px;
+    height: 18px;
+    display: block;
+  }
+
+  :root[data-theme="basic"] .basic-sheet-actions-empty {
+    display: none !important;
+  }
+
+  /* Keep centered alert modals well proportioned on narrow phones */
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="alert"]:not(#onboarding-dialog):not(.onboarding-overlay) {
+    align-items: center;
+    padding: max(1rem, var(--safe-top)) max(1rem, var(--safe-right)) max(1rem, var(--safe-bottom)) max(1rem, var(--safe-left));
+  }
+
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="alert"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content {
+    width: min(92vw, 390px);
+    max-width: 390px;
+  }
+
+  :root[data-theme="basic"] body.is-android.keyboard-open .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay) {
+    height: var(--app-viewport-height);
+    align-items: flex-end;
+  }
+
+  :root[data-theme="basic"] body.is-android.keyboard-open .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content {
+    max-height: calc(var(--app-viewport-height) - max(12px, var(--safe-top)));
+    padding-bottom: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay),
+  :root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}

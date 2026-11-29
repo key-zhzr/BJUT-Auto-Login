@@ -88,6 +88,8 @@ export interface VirtualLogsSetupOptions extends VirtualLogsModelOptions {
   onStateChange?: (summary: VirtualLogsStateSummary) => void;
   onModuleFilter?: (module: string) => void;
   onSourceChange?: (source: LogSourceMode) => void;
+  isAnimationBusy?: () => boolean;
+  whenAnimationIdle?: (callback: () => void) => void;
 }
 
 export interface AppendLogInput {
@@ -955,6 +957,9 @@ export class VirtualLogsController {
   private lastRenderedSignature = '';
   private lastRangeStart = 0;
   private lastRangeEnd = -1;
+  private lastTypographyKey = '';
+  private navIdleDeferred = false;
+  private pendingNavIdleTasks: Array<() => void> = [];
 
   private isScrubbing = false;
   private scrubberPointerId: number | null = null;
@@ -1103,7 +1108,7 @@ export class VirtualLogsController {
   private syncClearanceMetrics(): boolean {
     if (!this.logsContent || !this.scroller || typeof document === 'undefined') return false;
     const logsRoot = this.logsContent.closest<HTMLElement>('#logs');
-    if (!logsRoot) return false;
+    if (!logsRoot || (!this.active && !logsRoot.classList.contains('active') && !logsRoot.classList.contains('page-prewarm'))) return false;
     const scrollerRect = this.scroller.getBoundingClientRect();
     if (scrollerRect.height <= 0) return false;
 
@@ -1151,6 +1156,9 @@ export class VirtualLogsController {
         : fontSize * 1.5;
       const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
       const paddingRight = Number.parseFloat(style.paddingRight) || 0;
+      const key = `${fontSize.toFixed(2)}:${lineHeightPx.toFixed(2)}:${paddingLeft.toFixed(1)}:${paddingRight.toFixed(1)}`;
+      if (key === this.lastTypographyKey) return;
+      this.lastTypographyKey = key;
       const metrics = {
         charWidthPx: Math.max(5.5, fontSize * 0.6),
         lineHeightPx,
@@ -1158,6 +1166,47 @@ export class VirtualLogsController {
       };
       this.localModel.setRowMetrics(metrics);
       this.routerModel.setRowMetrics(metrics);
+    }
+  }
+
+  private isAndroidNavBusy(): boolean {
+    if (typeof document === 'undefined' || !document.body?.classList.contains('is-android')) {
+      return false;
+    }
+    const main = document.getElementById('main-content');
+    return Boolean(
+      main?.classList.contains('is-page-sliding')
+      || main?.classList.contains('is-nav-settling')
+      || this.options.isAnimationBusy?.(),
+    );
+  }
+
+  private deferUntilNavIdle(task: () => void): void {
+    this.pendingNavIdleTasks.push(task);
+    if (this.navIdleDeferred) return;
+    this.navIdleDeferred = true;
+    const flush = () => {
+      this.navIdleDeferred = false;
+      if (this.destroyed) {
+        this.pendingNavIdleTasks = [];
+        return;
+      }
+      if (this.isAndroidNavBusy()) {
+        const queued = this.pendingNavIdleTasks.splice(0);
+        for (const fn of queued) this.pendingNavIdleTasks.push(fn);
+        if (this.options.whenAnimationIdle) {
+          this.navIdleDeferred = true;
+          this.options.whenAnimationIdle(flush);
+        }
+        return;
+      }
+      const tasks = this.pendingNavIdleTasks.splice(0, this.pendingNavIdleTasks.length);
+      for (const fn of tasks) fn();
+    };
+    if (this.options.whenAnimationIdle) {
+      this.options.whenAnimationIdle(flush);
+    } else {
+      this.scheduleRaf(flush);
     }
   }
 
@@ -1326,6 +1375,10 @@ export class VirtualLogsController {
     if (typeof window !== 'undefined') {
       const onClearanceSync = () => {
         if (this.destroyed || !this.active) return;
+        if (this.isAndroidNavBusy()) {
+          this.deferUntilNavIdle(onClearanceSync);
+          return;
+        }
         if (this.syncClearanceMetrics()) {
           this.dirty = true;
           this.scheduleRender();
@@ -1348,8 +1401,12 @@ export class VirtualLogsController {
     if (typeof ResizeObserver !== 'undefined') {
       const target = this.scroller ?? this.logsContent;
       if (target) {
-        this.containerResizeObserver = new ResizeObserver(() => {
+        const handleContainerResize = () => {
           if (this.destroyed || !this.active) return;
+          if (this.isAndroidNavBusy()) {
+            this.deferUntilNavIdle(handleContainerResize);
+            return;
+          }
           const clearanceChanged = this.syncClearanceMetrics();
           const { widthChanged, heightChanged } = this.updateViewportMetrics();
           if (widthChanged || heightChanged || clearanceChanged) {
@@ -1358,7 +1415,8 @@ export class VirtualLogsController {
           } else {
             this.syncScrubber();
           }
-        });
+        };
+        this.containerResizeObserver = new ResizeObserver(handleContainerResize);
         this.containerResizeObserver.observe(target);
         const logsRoot = this.logsContent?.closest<HTMLElement>('#logs');
         const headerEl = logsRoot?.querySelector<HTMLElement>(':scope > .page-header');
@@ -1369,6 +1427,15 @@ export class VirtualLogsController {
 
       this.rowResizeObserver = new ResizeObserver(entries => {
         if (this.destroyed || !this.active) return;
+        if (this.isAndroidNavBusy()) {
+          this.deferUntilNavIdle(() => {
+            if (!this.destroyed && this.active) {
+              this.dirty = true;
+              this.scheduleRender();
+            }
+          });
+          return;
+        }
         const padTop = this.getContentPadding().top;
         let anyChanged = false;
         const anchor = !this.pinnedToBottom && this.scroller && this.scroller.scrollTop >= padTop
@@ -1633,6 +1700,9 @@ export class VirtualLogsController {
     this.tooltipHideTimer = null;
     this.isScrubbing = false;
     this.scrubberPointerId = null;
+    this.navIdleDeferred = false;
+    this.pendingNavIdleTasks = [];
+    this.lastTypographyKey = '';
 
     this.containerResizeObserver?.disconnect();
     this.containerResizeObserver = null;
@@ -1654,6 +1724,39 @@ export class VirtualLogsController {
     this.bottomSpacer = null;
   }
 
+  async prewarm(options: { mountRows?: boolean } = {}): Promise<void> {
+    if (this.destroyed || this.active || this.isAndroidNavBusy()) return;
+    const state = this.localModel.getHistoryState();
+    if (
+      this.options.loadHistory
+      && (state === 'idle' || state === 'loading')
+      && this.localModel.getClearedEpoch() === 0
+    ) {
+      try {
+        const loaded = await this.localModel.ensureLoaded(this.options.loadHistory);
+        if (loaded && !this.destroyed) {
+          this.dirty = true;
+          this.lastRenderedSignature = '';
+        }
+      } catch {
+        return;
+      }
+    }
+    if (
+      options.mountRows
+      && !this.destroyed
+      && !this.active
+      && !this.isAndroidNavBusy()
+      && this.logsContent
+      && this.mountedRows.size === 0
+    ) {
+      this.readRowTypographyMetrics();
+      this.updateViewportMetrics();
+      this.renderWindowOnly(true);
+      this.dirty = this.mountedRows.size === 0;
+    }
+  }
+
   setActive(active: boolean): void {
     if (this.active === active) {
       if (active && this.dirty) {
@@ -1667,20 +1770,37 @@ export class VirtualLogsController {
       this.renderFrame = null;
       return;
     }
-    this.syncClearanceMetrics();
-    this.readRowTypographyMetrics();
-    this.updateViewportMetrics();
-    if (this.options.loadHistory && this.localModel.getHistoryState() === 'idle' && this.localModel.getClearedEpoch() === 0) {
-      void this.ensureLoaded().catch(error => {
-        console.error('Failed to lazily load log history:', error);
-      });
+    const runActivation = () => {
+      if (this.destroyed || !this.active) return;
+      const clearanceChanged = this.syncClearanceMetrics();
+      this.readRowTypographyMetrics();
+      const { widthChanged, heightChanged } = this.updateViewportMetrics();
+      if (this.options.loadHistory && this.localModel.getHistoryState() !== 'loaded' && this.localModel.getClearedEpoch() === 0) {
+        void this.ensureLoaded().catch(error => {
+          console.error('Failed to lazily load log history:', error);
+        });
+      }
+      if (
+        this.dirty
+        || this.needsInitialBottomSnap
+        || this.mountedRows.size === 0
+        || clearanceChanged
+        || widthChanged
+        || heightChanged
+      ) {
+        this.renderNow();
+      } else {
+        this.updateCountBadge();
+        this.syncScrollButton();
+        this.syncScrubber();
+      }
+    };
+    if (this.isAndroidNavBusy()) {
+      this.dirty = true;
+      this.deferUntilNavIdle(runActivation);
+      return;
     }
-    if (this.dirty || this.needsInitialBottomSnap || this.mountedRows.size === 0) {
-      this.renderNow();
-    } else {
-      this.syncScrollButton();
-      this.syncScrubber();
-    }
+    runActivation();
   }
 
   setSourceMode(source: LogSourceMode): void {
@@ -1747,10 +1867,18 @@ export class VirtualLogsController {
     if (this.sourceMode !== 'local') return;
     this.dirty = true;
     this.lastRenderedSignature = '';
-    this.updateCountBadge();
-    this.notifyStateChange();
     if (this.active) {
-      this.renderNow();
+      if (this.isAndroidNavBusy()) {
+        this.deferUntilNavIdle(() => {
+          if (!this.destroyed && this.active && this.sourceMode === 'local') {
+            this.renderNow();
+            this.notifyStateChange();
+          }
+        });
+      } else {
+        this.renderNow();
+        this.notifyStateChange();
+      }
     }
   }
 

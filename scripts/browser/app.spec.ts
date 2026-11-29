@@ -2766,16 +2766,33 @@ test('diagnostics and logs headers stay single-row and overflow menus clamp clea
     expect(logsMenuBox!.y + logsMenuBox!.height).toBeLessThanOrEqual(height + 1);
 
     await page.locator('#btn-log-submenu-level').click();
-    await expect(page.locator('#log-submenu-level')).toBeVisible();
-    await expect(page.locator('#log-submenu-level [data-log-level]')).toHaveText(
+    const levelSubcard = page.locator('#log-submenu-level');
+    await expect(levelSubcard).toBeVisible();
+    await expect(levelSubcard.locator('[data-log-level]')).toHaveText(
       ['全部级别', '调试', '信息', '警告', '错误'],
     );
     await expect(logsMenu).toBeVisible();
-    await page.locator('#log-submenu-level [data-log-level="error"]').click();
+    await expect(logsMenu).toHaveClass(/is-receding/);
+    await expect(logsMenu.locator('#btn-log-submenu-level')).toHaveClass(/is-covered-by-subcard/);
+
+    // Tapping sub-card header folds back to the parent menu
+    await levelSubcard.locator('[data-submenu-close]').click();
+    await expect(levelSubcard).toBeHidden();
     await expect(logsMenu).toBeVisible();
+    await expect(logsMenu).not.toHaveClass(/is-receding/);
+
+    // Selecting a radio filter applies immediately and closes both popovers
+    await page.locator('#btn-log-submenu-level').click();
+    await expect(levelSubcard).toBeVisible();
+    await page.locator('#log-submenu-level [data-log-level="error"]').click();
+    await expect(levelSubcard).toBeHidden();
+    await expect(logsMenu).toBeHidden();
     await expect(page.locator('#log-level-current-label')).toContainText('错误');
+
+    await page.locator('#btn-logs-more').click();
+    await page.locator('#btn-log-submenu-level').click();
+    await expect(page.locator('#log-submenu-level [data-log-level="error"]')).toHaveAttribute('aria-checked', 'true');
     await page.locator('#log-submenu-level [data-log-level="all"]').click();
-    await page.keyboard.press('Escape');
     await expect(logsMenu).toBeHidden();
   };
 
@@ -2963,8 +2980,13 @@ test('logs view virtualizes 5,000 entries, manages scroll FAB, filters rapidly, 
   await page.locator('#log-submenu-level [data-log-level="error"]').click();
   await expect(page.locator('#log-filter-count')).toContainText('500 / 5000');
   await expect(page.locator('#log-level-current-label')).toContainText('错误');
-  await expect(page.locator('#logs-overflow-menu')).toBeVisible();
+  await expect(page.locator('#logs-overflow-menu')).toBeHidden();
   await expect(page.locator('#btn-logs-more .header-action-dot')).toBeVisible();
+  await page.locator('#btn-logs-more').click();
+  await page.locator('#btn-log-submenu-level').click();
+  await expect(page.locator('#log-submenu-level [data-log-level="error"]')).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
 });
 
 test('native shell guards viewport, Android touch long-press & scrollbars, desktop context menus, and keyboard shortcuts', async ({page}) => {
@@ -3205,17 +3227,41 @@ test('all-theme FlClash menu morph, accordion submenus, merged logs search pill,
     await page.locator('[data-nav-page-target="dashboard"]').first().click();
     await expect(page.locator('#dashboard')).toBeVisible();
 
-    // Logs full-screen, merged pill cover-expand & mutual accordion submenus
+    // Logs full-screen, merged pill cover-expand & FlClash stacked sub-cards
     await page.locator('#nav [data-target="logs"]').first().click();
     await page.locator('#btn-logs-more').click();
-    await expect(page.locator('#logs-overflow-menu')).toBeVisible();
+    const logsMenu = page.locator('#logs-overflow-menu');
+    const sessionSubcard = page.locator('#log-submenu-session');
+    const levelSubcard = page.locator('#log-submenu-level');
+    await expect(logsMenu).toBeVisible();
     await expect(page.locator('#logs .header-overflow-anchor')).toHaveClass(/covers-anchor/);
     await page.locator('#btn-log-submenu-session').click();
-    await expect(page.locator('#log-submenu-session')).toBeVisible();
-    await page.locator('#btn-log-submenu-level').click();
-    await expect(page.locator('#log-submenu-level')).toBeVisible();
-    await expect(page.locator('#log-submenu-session')).toBeHidden();
+    await expect(sessionSubcard).toBeVisible();
+    await expect(sessionSubcard).not.toHaveClass(/is-morphing/, {timeout: 2000});
+    await expect(logsMenu).toHaveClass(/is-receding/);
+    await expect(page.locator('#btn-log-submenu-session')).toHaveClass(/is-covered-by-subcard/);
+    const subGeometry = await page.evaluate(() => {
+      const parentRect = document.getElementById('logs-overflow-menu')!.getBoundingClientRect();
+      const subRect = document.getElementById('log-submenu-session')!.getBoundingClientRect();
+      return {
+        parentRight: parentRect.right,
+        parentWidth: parentRect.width,
+        subRight: subRect.right,
+        subWidth: subRect.width,
+        subHeaderCloseVisible: Boolean(document.querySelector('#log-submenu-session [data-submenu-close]')),
+      };
+    });
+    expect(subGeometry.subWidth).toBeGreaterThanOrEqual(subGeometry.parentWidth - 1);
+    expect(subGeometry.subHeaderCloseVisible).toBe(true);
+    // First Escape closes only the floating sub-card
     await page.keyboard.press('Escape');
+    await expect(sessionSubcard).toBeHidden();
+    await expect(logsMenu).toBeVisible();
+    await page.locator('#btn-log-submenu-level').click();
+    await expect(levelSubcard).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(logsMenu).toBeHidden();
   }
 
   // Interactive scrubber drag reveals timestamp tooltip & merged pill leftward expansion on desktop
@@ -3245,18 +3291,22 @@ test('all-theme FlClash menu morph, accordion submenus, merged logs search pill,
   await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android');
   await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
 
-  // Verify Android page-slide CSS preserves shadow & header fade veil (no paint containment or forced ::after hide)
+  // Verify Android page-slide CSS preserves shadow (via overflow-clip-margin) & header fade veil
   const slideCssCheck = await page.evaluate(() => {
     const main = document.getElementById('main-content')!;
     const dash = document.getElementById('dashboard')!;
     const hdr = dash.querySelector<HTMLElement>(':scope > .page-header')!;
     main.classList.add('is-page-sliding', 'is-scrolled');
-    const pageContain = getComputedStyle(dash).contain;
+    const style = getComputedStyle(dash);
+    const pageContain = style.contain;
+    const clipMargin = Number.parseFloat(style.overflowClipMargin) || 0;
     const afterVis = getComputedStyle(hdr, '::after').visibility;
     main.classList.remove('is-page-sliding', 'is-scrolled');
-    return {pageContain, afterVis};
+    return {pageContain, clipMargin, afterVis};
   });
-  expect(slideCssCheck.pageContain).not.toContain('paint');
+  expect(
+    slideCssCheck.clipMargin >= 48 || !slideCssCheck.pageContain.includes('paint'),
+  ).toBe(true);
   expect(slideCssCheck.afterVis).toBe('visible');
 
   for (const theme of ['basic', 'apple27', 'winui'] as const) {
@@ -3335,4 +3385,204 @@ test('all-theme FlClash menu morph, accordion submenus, merged logs search pill,
   await page.locator('#nav [data-target="logs"]').first().click();
   await page.waitForTimeout(160);
   await page.screenshot({path: 'test-results/verify-logs-mobile.png'});
+});
+
+test('basic theme applies FlClash modal visuals, grouped inset forms, asymmetric animations, and mobile drag-to-dismiss bottom sheets without affecting apple27/winui', async ({page}) => {
+  // 1. Desktop Basic theme (dark & light)
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=macos');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'basic';
+    document.documentElement.dataset.colorScheme = 'dark';
+  });
+
+  await page.locator('#nav [data-target="accounts"]').first().click();
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'basic';
+    document.documentElement.dataset.colorScheme = 'dark';
+  });
+  await page.locator('#btn-show-add').click();
+  await expect(page.locator('#add-modal')).toBeVisible();
+  await page.waitForTimeout(360);
+
+  const desktopBasicMetrics = await page.evaluate(() => {
+    const overlay = document.getElementById('add-modal')!;
+    const content = overlay.querySelector<HTMLElement>('.modal-content')!;
+    const ovStyle = getComputedStyle(overlay);
+    const ctStyle = getComputedStyle(content);
+    const groups = Array.from(overlay.querySelectorAll<HTMLElement>('.form-group'));
+    const inputs = Array.from(overlay.querySelectorAll<HTMLElement>('.form-group input'));
+    const cancelBtn = document.getElementById('btn-cancel-add')!;
+    const submitBtn = overlay.querySelector<HTMLElement>('button[type="submit"]')!;
+    const cancelRect = cancelBtn.getBoundingClientRect();
+    const submitRect = submitBtn.getBoundingClientRect();
+    return {
+      backdropFilter: ovStyle.backdropFilter,
+      contentBackdropFilter: ctStyle.backdropFilter,
+      borderRadius: ctStyle.borderRadius,
+      firstGroupTopRadius: getComputedStyle(groups[0]).borderTopLeftRadius,
+      lastGroupBottomRadius: getComputedStyle(groups[groups.length - 1]).borderBottomLeftRadius,
+      inputTextAlign: getComputedStyle(inputs[0]).textAlign,
+      inputBorderStyle: getComputedStyle(inputs[0]).borderTopStyle,
+      cancelRadius: getComputedStyle(cancelBtn).borderRadius,
+      submitRadius: getComputedStyle(submitBtn).borderRadius,
+      twinPillEqualWidth: Math.abs(cancelRect.width - submitRect.width) <= 2,
+      noSheetHeaderOnDesktop: !overlay.querySelector('.basic-sheet-header') && !overlay.querySelector('.basic-sheet-grabber'),
+    };
+  });
+  expect(desktopBasicMetrics).toEqual({
+    backdropFilter: 'none',
+    contentBackdropFilter: 'none',
+    borderRadius: '26px',
+    firstGroupTopRadius: '18px',
+    lastGroupBottomRadius: '18px',
+    inputTextAlign: 'right',
+    inputBorderStyle: 'none',
+    cancelRadius: '999px',
+    submitRadius: '999px',
+    twinPillEqualWidth: true,
+    noSheetHeaderOnDesktop: true,
+  });
+  await page.screenshot({path: 'test-results/basic-modal-desktop-dark.png'});
+
+  await page.evaluate(() => { document.documentElement.dataset.colorScheme = 'light'; });
+  await page.waitForTimeout(60);
+  await page.screenshot({path: 'test-results/basic-modal-desktop-light.png'});
+  await page.evaluate(() => { document.documentElement.dataset.colorScheme = 'dark'; });
+
+  // Clicking scrim outside dialog closes non-guarded modal (avoid 30px top titlebar)
+  await page.mouse.click(120, 120);
+  await expect(page.locator('#add-modal')).toBeHidden();
+  await page.waitForTimeout(230);
+  const closeScaleTarget = await page.evaluate(() => {
+    const content = document.querySelector<HTMLElement>('#add-modal .modal-content')!;
+    const m = new DOMMatrixReadOnly(getComputedStyle(content).transform);
+    return Number(m.a.toFixed(2));
+  });
+  expect(closeScaleTarget).toBeCloseTo(0.96, 1);
+
+  // apple27 & winui remain untouched
+  for (const theme of ['apple27', 'winui'] as const) {
+    await page.evaluate(name => { document.documentElement.dataset.theme = name; }, theme);
+    await page.locator('#btn-show-add').click();
+    await expect(page.locator('#add-modal')).toBeVisible();
+    const untouched = await page.evaluate(() => {
+      const overlay = document.getElementById('add-modal')!;
+      const content = overlay.querySelector<HTMLElement>('.modal-content')!;
+      return {
+        hasSheetHeader: Boolean(overlay.querySelector('.basic-sheet-header')),
+        hasGrabber: Boolean(overlay.querySelector('.basic-sheet-grabber')),
+        borderRadius: getComputedStyle(content).borderRadius,
+      };
+    });
+    expect(untouched.hasSheetHeader).toBe(false);
+    expect(untouched.hasGrabber).toBe(false);
+    expect(untouched.borderRadius).not.toBe('26px');
+    await page.locator('#btn-cancel-add').click();
+    await expect(page.locator('#add-modal')).toBeHidden();
+  }
+
+  // 2. Mobile / Android Basic bottom sheet, slotting, submit, guarded alert, and drag-to-dismiss
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await page.locator('#nav [data-target="accounts"]').first().click();
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'basic';
+    document.documentElement.dataset.colorScheme = 'dark';
+  });
+  await page.locator('#btn-show-add').click();
+  await expect(page.locator('#add-modal')).toBeVisible();
+  await page.waitForTimeout(380);
+
+  const mobileSheetMetrics = await page.evaluate(() => {
+    const overlay = document.getElementById('add-modal')!;
+    const content = overlay.querySelector<HTMLElement>('.modal-content')!;
+    const header = overlay.querySelector<HTMLElement>('.basic-sheet-header')!;
+    const grabber = overlay.querySelector<HTMLElement>('.basic-sheet-grabber')!;
+    const cancelBtn = document.getElementById('btn-cancel-add')!;
+    const submitBtn = overlay.querySelector<HTMLElement>('button[type="submit"]')!;
+    const rect = content.getBoundingClientRect();
+    const ctStyle = getComputedStyle(content);
+    const cancelRect = cancelBtn.getBoundingClientRect();
+    const submitRect = submitBtn.getBoundingClientRect();
+    return {
+      dockedToBottom: Math.round(rect.bottom) >= 843 && Math.round(rect.width) === 390,
+      topRadius: ctStyle.borderTopLeftRadius,
+      bottomRadius: ctStyle.borderBottomLeftRadius,
+      contentBackdropFilter: ctStyle.backdropFilter,
+      hasGrabber: grabber.getBoundingClientRect().height > 0,
+      hasHeader: Boolean(header),
+      cancelInHeaderCircle: cancelBtn.closest('.basic-sheet-header') === header && Math.round(cancelRect.width) === 38 && Math.round(cancelRect.height) === 38,
+      submitInHeaderCircleWithForm: submitBtn.closest('.basic-sheet-header') === header && Math.round(submitRect.width) === 38 && Math.round(submitRect.height) === 38 && submitBtn.getAttribute('form') === 'add-account-form',
+      actionsHidden: getComputedStyle(overlay.querySelector('.modal-actions')!).display === 'none',
+    };
+  });
+  expect(mobileSheetMetrics).toEqual({
+    dockedToBottom: true,
+    topRadius: '26px',
+    bottomRadius: '0px',
+    contentBackdropFilter: 'none',
+    hasGrabber: true,
+    hasHeader: true,
+    cancelInHeaderCircle: true,
+    submitInHeaderCircleWithForm: true,
+    actionsHidden: true,
+  });
+  await page.screenshot({path: 'test-results/basic-modal-mobile-dark.png'});
+
+  await page.evaluate(() => { document.documentElement.dataset.colorScheme = 'light'; });
+  await page.waitForTimeout(60);
+  await page.screenshot({path: 'test-results/basic-modal-mobile-light.png'});
+  await page.evaluate(() => { document.documentElement.dataset.colorScheme = 'dark'; });
+
+  // Submitting via slotted header checkmark triggers form submission cleanly
+  await page.locator('#acc-username').fill('25009999');
+  await page.locator('#acc-password').fill('testpass123');
+  await page.locator('#add-modal .basic-sheet-icon-btn.is-confirm').click();
+  await expect(page.locator('#add-modal')).toBeHidden();
+  await expect(page.locator('#accounts-list')).toContainText('25009999');
+
+  // Guarded alert/delete modal stays centered on mobile & blocks backdrop dismiss
+  const deleteTrigger = page.locator('#accounts-list .account-item').filter({hasText: '25009999'}).locator('button.danger, [title*="删除"], [aria-label*="删除"]').first();
+  await deleteTrigger.click();
+  await expect(page.locator('#delete-modal')).toBeVisible();
+  await page.waitForTimeout(360);
+  const deleteAlertGeom = await page.evaluate(() => {
+    const overlay = document.getElementById('delete-modal')!;
+    const content = overlay.querySelector<HTMLElement>('.modal-content')!;
+    const rect = content.getBoundingClientRect();
+    return {
+      centeredVertically: rect.top > 120 && rect.bottom < 720,
+      bottomRadius: getComputedStyle(content).borderBottomLeftRadius,
+      noGrabber: !overlay.querySelector('.basic-sheet-grabber'),
+    };
+  });
+  expect(deleteAlertGeom).toEqual({
+    centeredVertically: true,
+    bottomRadius: '26px',
+    noGrabber: true,
+  });
+  await page.screenshot({path: 'test-results/basic-alert-mobile-dark.png'});
+  await page.mouse.click(12, 12);
+  await expect(page.locator('#delete-modal')).toBeVisible();
+  await page.locator('#btn-cancel-delete').click();
+  await expect(page.locator('#delete-modal')).toBeHidden();
+
+  // Drag-down-to-dismiss on bottom sheet grabber
+  await page.locator('#btn-show-add').click();
+  await expect(page.locator('#add-modal')).toBeVisible();
+  await page.waitForTimeout(360);
+  await page.evaluate(() => {
+    const grabber = document.querySelector<HTMLElement>('#add-modal .basic-sheet-grabber')!;
+    const rect = grabber.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    grabber.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y}));
+    grabber.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y + 40}));
+    grabber.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y + 165}));
+    grabber.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y + 165}));
+  });
+  await expect(page.locator('#add-modal')).toBeHidden();
 });

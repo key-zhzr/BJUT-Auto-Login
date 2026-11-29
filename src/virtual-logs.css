@@ -7,7 +7,8 @@
   overflow: hidden !important;
 }
 
-:root[data-theme] #main-content > #logs.page.active {
+:root[data-theme] #main-content > #logs.page.active,
+:root[data-theme] body.is-android #main-content > #logs.page {
   --logs-top-pad: calc(var(--desktop-titlebar-h, 30px) + 1.15rem);
   --logs-gutter-x: 1.5rem;
   --logs-pad-top: var(--logs-top-pad);
@@ -16,16 +17,19 @@
   --logs-pad-left: var(--logs-gutter-x);
   --logs-header-clearance: calc(var(--logs-top-pad) + 3.1rem);
   --logs-dock-clearance: 24px;
-  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
   max-width: none !important;
-  height: 100%;
-  max-height: 100%;
   min-height: 0;
   margin: 0 !important;
   padding: 0;
+}
+
+:root[data-theme] #main-content > #logs.page.active {
+  position: relative;
+  height: 100%;
+  max-height: 100%;
   overflow: visible;
 }
 
@@ -35,7 +39,8 @@
   --logs-gutter-x: 1.75rem;
 }
 
-:root[data-theme] body:not(.is-desktop) #main-content > #logs.page.active {
+:root[data-theme] body:not(.is-desktop) #main-content > #logs.page.active,
+:root[data-theme] body.is-android #main-content > #logs.page {
   --logs-top-pad: calc(1rem + var(--safe-top, 0px));
   --logs-gutter-x: max(1rem, var(--safe-left, 0px));
   --logs-pad-right: max(1rem, var(--safe-right, 0px));
@@ -43,7 +48,8 @@
 }
 
 @media (max-width: 480px) {
-  :root[data-theme] body:not(.is-desktop) #main-content > #logs.page.active {
+  :root[data-theme] body:not(.is-desktop) #main-content > #logs.page.active,
+  :root[data-theme] body.is-android #main-content > #logs.page {
     --logs-gutter-x: max(0.75rem, var(--safe-left, 0px));
     --logs-pad-right: max(0.75rem, var(--safe-right, 0px));
   }
@@ -462,6 +468,11 @@ body.is-android #btn-scroll-logs {
   padding: 0 1rem;
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
+}
+
+body.is-android #main-content:is(.is-page-sliding, .is-nav-settling) :is(#btn-scroll-logs, .logs-scrubber-tooltip) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 @media (prefers-reduced-transparency: reduce) {

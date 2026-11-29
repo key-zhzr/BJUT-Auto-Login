@@ -100,6 +100,7 @@ interface PillState {
   lastPillOpacity: string;
   lastPillVisibility: string;
   lastDropletActive: boolean;
+  lastFastFlight: boolean;
   lastBarAnimating: boolean;
   lastGlowOpacity: string;
   lastBarTransform: string;
@@ -428,14 +429,18 @@ function cancelWarmup(state: PillState) {
   if (!state.warmingUp) return;
   state.warmingUp = false;
   if (!state.pressed && !state.dragging && !state.frame) {
-    state.host.classList.remove('is-droplet-active');
+    state.host.classList.remove('is-droplet-active', 'is-fast-flight');
     state.lastDropletActive = false;
+    state.lastFastFlight = false;
   }
   state.barSurface.style.clipPath = '';
+  state.barSurface.style.transform = '';
+  state.barGlow.style.opacity = '';
   state.barRecess.style.visibility = '';
   state.barRecess.style.opacity = '';
   state.barRecess.style.clipPath = '';
   state.barRecessSurface.style.transform = '';
+  state.barRecessGlow.style.opacity = '';
   state.accentLayer.style.visibility = '';
   state.accentLayer.style.opacity = '';
   state.accentLayer.style.clipPath = '';
@@ -444,6 +449,8 @@ function cancelWarmup(state: PillState) {
   state.droplet.style.transform = '';
   state.pill.style.opacity = '';
   state.lastBarCutout = '';
+  state.lastBarTransform = '';
+  state.lastGlowOpacity = '';
   state.lastRecessVisibility = '';
   state.lastRecessClip = '';
   state.lastRecessTransform = '';
@@ -453,9 +460,13 @@ function cancelWarmup(state: PillState) {
   state.lastPillOpacity = '';
   for (const entry of state.accentTabs) {
     entry.element.style.clipPath = '';
+    entry.mirror.style.transform = '';
     entry.lastClipPath = '';
+    entry.lastMirrorTransform = '';
   }
 }
+
+let androidFastFlightWarmed = false;
 
 function scheduleDropletWarmup(state: PillState) {
   if (
@@ -546,6 +557,8 @@ function scheduleDropletWarmup(state: PillState) {
       const holeCy = barH / 2;
       state.host.classList.add('is-droplet-active');
       state.barSurface.style.clipPath = buildStadiumHolePath(-32, -32, barW + 32, barH + 32, holeCx - 1, holeCy - 1, 2, 2, 1, 1);
+      state.barSurface.style.transform = 'translate3d(0.5px, 0px, 0) scale(1.002, 1.002)';
+      state.barGlow.style.opacity = '0.01';
       activeTab.element.style.clipPath = buildStadiumHolePath(
         -32,
         -32,
@@ -558,34 +571,60 @@ function scheduleDropletWarmup(state: PillState) {
         1,
         1,
       );
+      activeTab.mirror.style.transform = 'translate3d(0px, 0px, 0) scale(1.08)';
 
       const hLeft = Math.max(0, clipLeft + state.containerLeftInHost);
       const hTop = clipTop + state.containerTopInHost;
       const hRight = Math.max(0, barW - (hLeft + lensW));
       const hBottom = Math.max(0, barH - (hTop + lensH));
       state.barRecess.style.visibility = 'visible';
-      state.barRecess.style.opacity = '0.005';
+      state.barRecess.style.opacity = '0.01';
       state.barRecess.style.clipPath = `inset(${hTop.toFixed(2)}px ${hRight.toFixed(2)}px ${hBottom.toFixed(2)}px ${hLeft.toFixed(2)}px round ${clipRadius.toFixed(2)}px)`;
-      state.barRecessSurface.style.transform = 'translate3d(0px, 0px, 0) scale(0.99, 0.90)';
+      state.barRecessSurface.style.transform = 'translate3d(0.5px, 0px, 0) scale(0.99, 0.90)';
+      state.barRecessGlow.style.opacity = '0.01';
 
       state.accentLayer.style.visibility = 'visible';
-      state.accentLayer.style.opacity = '0.005';
+      state.accentLayer.style.opacity = '0.01';
       state.accentLayer.style.clipPath = clipInset;
 
       const dropletLeft = middle - lensW / 2;
       const dropletTop = middleY - lensH / 2;
       state.droplet.style.visibility = 'visible';
-      state.droplet.style.opacity = '0.005';
-      state.droplet.style.transform = `translate3d(${dropletLeft.toFixed(2)}px, ${dropletTop.toFixed(2)}px, 0) scale(1, 1)`;
+      state.droplet.style.opacity = '0.01';
+      state.droplet.style.transform = `translate3d(${dropletLeft.toFixed(2)}px, ${dropletTop.toFixed(2)}px, 0) scale(1.04, 0.96)`;
       state.pill.style.opacity = '0.995';
 
-      let hold = 4;
+      let phase: 'chromatic' | 'fast-flight' = 'chromatic';
+      let hold = androidFastFlightWarmed ? 2 : 3;
       const holdTick = () => {
         if (!state.warmingUp) return;
         hold -= 1;
         if (hold > 0) {
           state.warmupFrame = requestAnimationFrame(holdTick);
           return;
+        }
+        if (phase === 'chromatic' && isAndroidHost() && !androidFastFlightWarmed) {
+          phase = 'fast-flight';
+          hold = 2;
+          state.barSurface.style.clipPath = '';
+          state.barSurface.style.transform = '';
+          state.barGlow.style.opacity = '';
+          state.barRecessGlow.style.opacity = '';
+          state.barRecess.style.visibility = 'hidden';
+          state.barRecess.style.opacity = '';
+          state.barRecess.style.clipPath = '';
+          state.barRecessSurface.style.transform = '';
+          activeTab.element.style.clipPath = '';
+          activeTab.mirror.style.transform = '';
+          state.host.classList.add('is-fast-flight');
+          state.droplet.style.visibility = 'visible';
+          state.droplet.style.opacity = '0.01';
+          state.droplet.style.transform = `translate3d(${dropletLeft.toFixed(2)}px, ${dropletTop.toFixed(2)}px, 0) scale(1.08, 0.94)`;
+          state.warmupFrame = requestAnimationFrame(holdTick);
+          return;
+        }
+        if (phase === 'fast-flight') {
+          androidFastFlightWarmed = true;
         }
         state.warmupFrame = 0;
         cancelWarmup(state);
@@ -831,6 +870,10 @@ function paintHorizontalPill(state: PillState) {
   });
 
   if (!lift) {
+    if (state.lastFastFlight) {
+      state.lastFastFlight = false;
+      host.classList.remove('is-fast-flight');
+    }
     state.lastPillVisibility = setCachedStyle(pill, 'visibility', state.lastPillVisibility, '');
     state.lastPillOpacity = setCachedStyle(pill, 'opacity', state.lastPillOpacity, '');
     state.lastDropletTransform = setCachedStyle(droplet, 'transform', state.lastDropletTransform, '');
@@ -903,6 +946,10 @@ function paintHorizontalPill(state: PillState) {
   const androidFastFlight = isAndroid
     && !state.dragging
     && (state.fastFlight || Math.abs(state.velocity) > 90 || Math.abs(state.targetX - state.x) > 14);
+  if (androidFastFlight !== state.lastFastFlight) {
+    state.lastFastFlight = androidFastFlight;
+    host.classList.toggle('is-fast-flight', androidFastFlight);
+  }
 
   if (state.barBox) {
     if (androidFastFlight) {
@@ -1213,9 +1260,11 @@ function positionPill(state: PillState, animate: boolean) {
     host.style.removeProperty('--dock-lens-backdrop');
     state.lastPillVisibility = setCachedStyle(pill, 'visibility', state.lastPillVisibility, 'hidden');
     state.lastPillOpacity = setCachedStyle(pill, 'opacity', state.lastPillOpacity, '0');
+    state.lastFastFlight = false;
     host.classList.remove(
       'has-liquid-pill',
       'is-droplet-active',
+      'is-fast-flight',
       'is-bar-animating',
       'is-liquid-dragging',
       'is-liquid-previewing',
@@ -1250,7 +1299,8 @@ function positionPill(state: PillState, animate: boolean) {
     state.barRecessSurface.style.borderRadius = '';
     state.lastPillVisibility = setCachedStyle(pill, 'visibility', state.lastPillVisibility, 'hidden');
     state.lastPillOpacity = setCachedStyle(pill, 'opacity', state.lastPillOpacity, '0');
-    host.classList.remove('has-liquid-pill');
+    state.lastFastFlight = false;
+    host.classList.remove('has-liquid-pill', 'is-fast-flight');
     return;
   }
 
@@ -1361,6 +1411,9 @@ function positionPill(state: PillState, animate: boolean) {
       || Math.hypot(state.pullX, state.pullY) > 0.02
       || Math.abs(state.x - left) > 0.35;
     if (wasHorizontal && !dockResized && (state.frame || state.lift > 0.002 || (animate && needsSettle))) {
+      if (isAndroidHost() && !state.pressed && !state.dragging && changed && Math.abs(left - state.x) > 14) {
+        state.fastFlight = true;
+      }
       moveHorizontalPill(state);
     } else {
       snapHorizontalPill(state);
@@ -1487,6 +1540,7 @@ function attachDragScrub(state: PillState) {
     const dx = event.clientX - startX;
     const dy = event.clientY - startY;
     const hoveredTab = nearestTabIn(event.clientX, tabs);
+    const dragThreshold = event.pointerType === 'mouse' ? 5 : 12;
     if (!state.dragging) {
       if (
         event.pointerType !== 'mouse'
@@ -1498,7 +1552,7 @@ function attachDragScrub(state: PillState) {
         positionPill(state, true);
         return;
       }
-      if (Math.abs(dx) < 5 && (!hoveredTab || hoveredTab === pressedTabEl)) return;
+      if (Math.abs(dx) < dragThreshold && (!hoveredTab || hoveredTab === pressedTabEl)) return;
       state.dragging = true;
       host.classList.add('is-liquid-dragging');
       if (event.isTrusted) {
@@ -1556,7 +1610,8 @@ function attachDragScrub(state: PillState) {
     // release even if the animation and the move handler have not run yet.
     const releaseTab = nearestTabIn(event.clientX, tabs);
     const movedToOtherTab = Boolean(releaseTab && releaseTab !== pressedTabEl);
-    const dragged = state.dragging || Math.abs(event.clientX - startX) >= 5 || movedToOtherTab;
+    const dragThreshold = event.pointerType === 'mouse' ? 5 : 12;
+    const dragged = state.dragging || Math.abs(event.clientX - startX) >= dragThreshold || movedToOtherTab;
     const targetTab = dragged ? releaseTab : pressedTabEl;
     const tabEntry = targetTab ? tabs.find(entry => entry.element === targetTab) : undefined;
     const shouldSwitch = Boolean(targetTab && tabEntry && tabEntry.box.width > 0 && !targetTab.classList.contains('active'));
@@ -1694,7 +1749,7 @@ function registerPillHost(container: HTMLElement, host: HTMLElement, tag: 'li' |
     barScale: 0, barScaleVel: 0,
     overscrollX: 0, pullX: 0, pullY: 0, pullVelX: 0, pullVelY: 0, targetPullX: 0, targetPullY: 0,
     deform: 0, deformVel: 0, lastBarX: 0, lastBarY: 0,
-    lastPillW: 0, lastPillH: 0, lastPillOpacity: '', lastPillVisibility: '', lastDropletActive: false, lastBarAnimating: false,
+    lastPillW: 0, lastPillH: 0, lastPillOpacity: '', lastPillVisibility: '', lastDropletActive: false, lastFastFlight: false, lastBarAnimating: false,
     lastGlowOpacity: '', lastBarTransform: '', lastBarCutout: '', lastRecessVisibility: '', lastRecessClip: '',
     lastRecessTransform: '', lastAccentClip: '', lastDropletOpacity: '', lastDropletTransform: '',
     containerLeftInHost: 0, containerTopInHost: 0,

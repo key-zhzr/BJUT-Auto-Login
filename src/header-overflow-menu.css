@@ -1,6 +1,6 @@
 /* FlClash-inspired top-right header action cluster, unified `[🔍 | ⋮]` capsule,
    leftward expanding search input, in-place cover-expand morph overflow popover
-   across all 3 themes, and inline accordion filter submenus. */
+   across all 3 themes, and stacked floating cover-expand sub-cards. */
 
 .header-overflow-anchor {
   position: relative;
@@ -186,9 +186,15 @@
   overflow: hidden;
   transition:
     width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms ease,
     border-color 160ms ease,
     box-shadow 160ms ease,
     background-color 160ms ease;
+}
+
+.logs-action-pill:not(.is-expanded):has(.header-overflow-anchor.is-trigger-hidden) {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .logs-action-pill.is-expanded {
@@ -347,23 +353,23 @@
   position: fixed;
   inset: auto;
   margin: 0;
-  padding: 6px;
+  padding: 8px;
   min-width: 204px;
-  max-width: min(286px, calc(100vw - 16px));
+  max-width: min(312px, calc(100vw - 16px));
   max-height: min(74dvh, 480px);
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   box-sizing: border-box;
   z-index: 3600;
-  border-radius: 18px;
+  border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: var(--theme-text, var(--text-main));
   background: linear-gradient(
     155deg,
     rgba(255, 255, 255, 0.09) 0%,
-    rgba(36, 39, 46, 0.78) 28%,
-    rgba(28, 31, 38, 0.86) 100%
+    rgba(36, 39, 46, 0.8) 28%,
+    rgba(28, 31, 38, 0.88) 100%
   );
   -webkit-backdrop-filter: blur(24px) saturate(1.7);
   backdrop-filter: blur(24px) saturate(1.7);
@@ -375,6 +381,21 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
+}
+
+.header-overflow-menu::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 20;
+  background: var(--theme-body-bg, #0d1017);
+  opacity: var(--recede-dim, 0);
+}
+
+.header-overflow-menu.is-receding {
+  cursor: pointer;
 }
 
 .header-overflow-menu[popover] {
@@ -389,6 +410,45 @@
   gap: 2px;
   width: 100%;
   box-sizing: border-box;
+}
+
+/* Stacked Floating Sub-Card (`prism_popup.dart` PopupMenuCard cover-unfold) */
+.header-overflow-menu.header-overflow-subcard {
+  padding: 0 !important;
+  overflow: hidden;
+  z-index: 3610;
+  will-change: transform, width, height, border-radius, opacity;
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(40, 44, 52, 0.86) 28%,
+    rgba(30, 33, 41, 0.92) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 1px 0 0 rgba(255, 255, 255, 0.1),
+    0 24px 54px rgba(0, 0, 0, 0.56),
+    0 8px 20px rgba(0, 0, 0, 0.3);
+}
+
+.header-overflow-subcard::after {
+  display: none;
+}
+
+.header-overflow-subcard-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  transform-origin: top left;
+}
+
+.header-overflow-subcard-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .header-overflow-menu.is-open,
@@ -429,16 +489,16 @@ body:not(.is-android) .header-overflow-menu.is-morphing .header-overflow-menu-co
 .header-overflow-item {
   display: flex;
   align-items: center;
-  gap: 0.62rem;
+  gap: 0.72rem;
   width: 100%;
-  min-height: 36px;
-  padding: 0.48rem 0.72rem;
+  min-height: 40px;
+  padding: 0.56rem 0.75rem;
   border: 0;
-  border-radius: 10px;
+  border-radius: 12px;
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 0.84rem;
+  font-size: 0.85rem;
   font-weight: 500;
   text-align: left;
   white-space: nowrap;
@@ -446,11 +506,21 @@ body:not(.is-android) .header-overflow-menu.is-morphing .header-overflow-menu-co
   transition: background-color 110ms ease, color 110ms ease;
 }
 
+.header-overflow-item.is-covered-by-subcard {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+.header-overflow-item:has(.header-overflow-chevron),
+.header-overflow-item:has(.header-overflow-check) {
+  padding-right: 0.5rem;
+}
+
 .header-overflow-item svg {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
-  opacity: 0.88;
+  opacity: 0.9;
 }
 
 .header-overflow-item-label,
@@ -461,65 +531,48 @@ body:not(.is-android) .header-overflow-menu.is-morphing .header-overflow-menu-co
   text-overflow: ellipsis;
 }
 
-.header-overflow-item-meta,
-.header-overflow-badge {
-  margin-left: auto;
-  padding: 0.12rem 0.46rem;
-  border-radius: 999px;
-  background: rgba(var(--accent-rgb, var(--primary-rgb)), 0.14);
-  color: var(--accent-color, var(--primary-color));
-  font-size: 0.7rem;
-  font-weight: 600;
-  flex-shrink: 0;
+.header-overflow-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 .header-overflow-chevron {
-  width: 15px !important;
-  height: 15px !important;
-  margin-left: 2px;
-  opacity: 0.7 !important;
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.header-overflow-parent.is-submenu-open .header-overflow-chevron {
-  transform: rotate(180deg);
-}
-
-/* Inline Accordion Submenu */
-.header-overflow-submenu {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 2px 0 4px 10px;
-  padding-left: 10px;
-  border-left: 1.5px solid var(--theme-border, rgba(148, 163, 184, 0.24));
-}
-
-.header-overflow-submenu[hidden] {
-  display: none !important;
+  width: 16px !important;
+  height: 16px !important;
+  margin-left: auto;
+  opacity: 0.82 !important;
+  flex-shrink: 0;
 }
 
 .header-overflow-radio {
-  min-height: 32px;
-  padding: 0.36rem 0.62rem;
-  font-size: 0.81rem;
-  font-weight: 450;
-  border-radius: 8px;
-  color: var(--theme-text-muted, var(--text-muted));
+  min-height: 38px;
+  padding: 0.52rem 0.5rem 0.52rem 0.75rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  border-radius: 12px;
+  color: inherit;
 }
 
 .header-overflow-radio.is-selected {
-  color: var(--accent-color, var(--primary-color));
-  background: rgba(var(--accent-rgb, var(--primary-rgb)), 0.12);
-  font-weight: 600;
+  color: inherit;
+  background: transparent;
+  font-weight: 500;
 }
 
 .header-overflow-check {
-  width: 14px !important;
-  height: 14px !important;
+  width: 16px !important;
+  height: 16px !important;
+  margin-left: auto;
   opacity: 0 !important;
-  color: var(--accent-color, var(--primary-color));
-  transition: opacity 130ms ease;
+  flex-shrink: 0;
+  transition: opacity 120ms ease;
 }
 
 .header-overflow-radio.is-selected .header-overflow-check {
@@ -552,7 +605,7 @@ body:not(.is-android) .header-overflow-menu.is-morphing .header-overflow-menu-co
 
 .header-overflow-divider {
   height: 1px;
-  margin: 4px 8px;
+  margin: 7px 4px;
   background: var(--theme-border, var(--card-border));
 }
 
@@ -590,7 +643,26 @@ body:not(.is-android) .header-overflow-menu.is-morphing .header-overflow-menu-co
     0 4px 12px rgba(15, 23, 42, 0.08);
 }
 
-/* Android Basic opaque menu surface (fast GPU raster) */
+:root[data-color-scheme="light"] .header-overflow-menu.header-overflow-subcard {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(248, 250, 252, 0.9) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    inset 1px 0 0 rgba(255, 255, 255, 0.8),
+    0 24px 52px rgba(15, 23, 42, 0.22),
+    0 6px 16px rgba(15, 23, 42, 0.12);
+}
+
+/* Android Basic opaque menu & pill surfaces (fast GPU raster) */
+:root[data-theme="basic"] body.is-android .logs-action-pill,
+body.is-android #main-content:is(.is-page-sliding, .is-nav-settling) .logs-action-pill {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 :root[data-theme="basic"] body.is-android .header-overflow-menu {
   background: linear-gradient(155deg, rgb(42, 46, 56) 0%, rgb(28, 31, 38) 100%);
   -webkit-backdrop-filter: none;
@@ -600,11 +672,25 @@ body:not(.is-android) .header-overflow-menu.is-morphing .header-overflow-menu-co
     0 10px 24px rgba(0, 0, 0, 0.36);
 }
 
+:root[data-theme="basic"] body.is-android .header-overflow-menu.header-overflow-subcard {
+  background: linear-gradient(155deg, rgb(48, 52, 64) 0%, rgb(32, 36, 44) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 16px 34px rgba(0, 0, 0, 0.48);
+}
+
 :root[data-theme="basic"][data-color-scheme="light"] body.is-android .header-overflow-menu {
   background: rgb(255, 255, 255);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.9),
     0 8px 20px rgba(15, 23, 42, 0.14);
+}
+
+:root[data-theme="basic"][data-color-scheme="light"] body.is-android .header-overflow-menu.header-overflow-subcard {
+  background: rgb(255, 255, 255);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 14px 30px rgba(15, 23, 42, 0.2);
 }
 
 /* Apple 27 theme overrides */
@@ -627,6 +713,7 @@ body:not(.is-android) .header-overflow-menu.is-morphing .header-overflow-menu-co
 }
 
 :root[data-theme="apple27"] .header-overflow-menu {
+  padding: 6px;
   border-radius: var(--apple-radius-menu, 14px);
   border: 1px solid var(--apple-separator);
   color: var(--apple-label);
@@ -636,7 +723,21 @@ body:not(.is-android) .header-overflow-menu.is-morphing .header-overflow-menu-co
   backdrop-filter: blur(var(--apple-menu-blur, 36px)) saturate(var(--apple-glass-saturation, 1.42));
 }
 
+:root[data-theme="apple27"] .header-overflow-subcard-inner {
+  padding: 6px;
+}
+
+:root[data-theme="apple27"] .header-overflow-menu.header-overflow-subcard {
+  box-shadow: var(--apple-menu-shadow), 0 18px 42px rgba(0, 0, 0, 0.28);
+}
+
 :root[data-theme="apple27"] .header-overflow-item {
+  min-height: 36px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+:root[data-theme="apple27"] .header-overflow-radio {
   min-height: 34px;
   border-radius: 8px;
   font-size: 13px;
@@ -685,11 +786,25 @@ body:not(.is-android) .header-overflow-menu.is-morphing .header-overflow-menu-co
   backdrop-filter: blur(24px) saturate(1.18);
 }
 
+:root[data-theme="winui"] .header-overflow-subcard-inner {
+  padding: 5px;
+}
+
+:root[data-theme="winui"] .header-overflow-menu.header-overflow-subcard {
+  box-shadow: var(--win-shadow-flyout), 0 12px 28px rgba(0, 0, 0, 0.22);
+}
+
 :root[data-theme="winui"] .header-overflow-item {
-  min-height: 32px;
+  min-height: 34px;
   border-radius: var(--win-radius-control, 4px);
   font-size: 13.5px;
   font-weight: 400;
+}
+
+:root[data-theme="winui"] .header-overflow-radio {
+  min-height: 32px;
+  border-radius: var(--win-radius-control, 4px);
+  font-size: 13.5px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -729,9 +844,15 @@ body.is-android .header-overflow-item {
   font-size: 0.92rem;
 }
 
+body.is-android .header-overflow-item:has(.header-overflow-chevron),
+body.is-android .header-overflow-item:has(.header-overflow-check) {
+  padding-right: 0.56rem;
+}
+
 body.is-android .header-overflow-radio {
-  min-height: 40px;
-  font-size: 0.88rem;
+  min-height: 42px;
+  padding: 0.56rem 0.56rem 0.56rem 0.85rem;
+  font-size: 0.9rem;
 }
 
 @media (max-width: 768px) {

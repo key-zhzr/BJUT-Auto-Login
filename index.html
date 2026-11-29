@@ -23,6 +23,7 @@
     <link rel="stylesheet" href="/src/theme-winui.css" />
     <link rel="stylesheet" href="/src/page-layout.css" />
     <link rel="stylesheet" href="/src/header-overflow-menu.css" />
+    <link rel="stylesheet" href="/src/basic-modals.css" />
   </head>
   <body>
     <div id="app-loading-mask" class="app-loading-mask is-visible" role="status" aria-live="polite">
@@ -1013,37 +1014,9 @@
                     >
                       <i data-lucide="history"></i>
                       <span class="header-overflow-item-label">启动会话</span>
-                      <span id="log-session-current-label" class="header-overflow-badge">全部启动</span>
-                      <i class="header-overflow-chevron" data-lucide="chevron-down" aria-hidden="true"></i>
+                      <span id="log-session-current-label" class="header-overflow-sr-only">全部启动</span>
+                      <i class="header-overflow-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
                     </button>
-                    <div
-                      id="log-submenu-session"
-                      class="header-overflow-submenu"
-                      role="group"
-                      aria-label="启动会话筛选"
-                      hidden
-                    >
-                      <button
-                        type="button"
-                        class="header-overflow-item header-overflow-radio is-selected"
-                        role="menuitemradio"
-                        aria-checked="true"
-                        data-log-session="all"
-                      >
-                        <i class="header-overflow-check" data-lucide="check" aria-hidden="true"></i>
-                        <span>全部启动</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="header-overflow-item header-overflow-radio"
-                        role="menuitemradio"
-                        aria-checked="false"
-                        data-log-session="current"
-                      >
-                        <i class="header-overflow-check" data-lucide="check" aria-hidden="true"></i>
-                        <span>本次启动</span>
-                      </button>
-                    </div>
                     <button
                       id="btn-log-submenu-level"
                       class="header-overflow-item header-overflow-parent"
@@ -1054,16 +1027,92 @@
                     >
                       <i data-lucide="sliders-horizontal"></i>
                       <span class="header-overflow-item-label">日志级别</span>
-                      <span id="log-level-current-label" class="header-overflow-badge">全部级别</span>
-                      <i class="header-overflow-chevron" data-lucide="chevron-down" aria-hidden="true"></i>
+                      <span id="log-level-current-label" class="header-overflow-sr-only">全部级别</span>
+                      <i class="header-overflow-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
                     </button>
-                    <div
-                      id="log-submenu-level"
-                      class="header-overflow-submenu"
-                      role="group"
-                      aria-label="日志级别筛选"
-                      hidden
+                    <div class="header-overflow-divider" role="separator"></div>
+                    <button id="btn-router-logs-refresh" class="header-overflow-item" type="button" role="menuitem" hidden>
+                      <i data-lucide="refresh-cw"></i>
+                      <span class="header-overflow-item-label">刷新路由日志</span>
+                    </button>
+                    <button id="btn-diagnostic-bundle" class="header-overflow-item" type="button" role="menuitem">
+                      <i data-lucide="shield-check"></i>
+                      <span class="header-overflow-item-label">复制诊断包</span>
+                    </button>
+                    <button id="btn-export-logs" class="header-overflow-item" type="button" role="menuitem">
+                      <i data-lucide="download"></i>
+                      <span class="header-overflow-item-label">导出日志</span>
+                    </button>
+                    <div class="header-overflow-divider" role="separator"></div>
+                    <button id="btn-clear-logs" class="header-overflow-item is-danger" type="button" role="menuitem">
+                      <i data-lucide="trash-2"></i>
+                      <span class="header-overflow-item-label">清空日志</span>
+                    </button>
+                  </div>
+                  <div
+                    id="log-submenu-session"
+                    class="header-overflow-menu header-overflow-subcard"
+                    role="menu"
+                    popover="manual"
+                    hidden
+                    data-parent-menu="logs-overflow-menu"
+                    data-owner-trigger="btn-log-submenu-session"
+                    aria-label="启动会话筛选"
+                  >
+                    <button
+                      type="button"
+                      class="header-overflow-item header-overflow-subcard-header"
+                      data-submenu-close
                     >
+                      <i data-lucide="history"></i>
+                      <span class="header-overflow-item-label">启动会话</span>
+                      <i class="header-overflow-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
+                    </button>
+                    <div class="header-overflow-subcard-body">
+                      <div class="header-overflow-divider" role="separator"></div>
+                      <button
+                        type="button"
+                        class="header-overflow-item header-overflow-radio is-selected"
+                        role="menuitemradio"
+                        aria-checked="true"
+                        data-log-session="all"
+                      >
+                        <span class="header-overflow-item-label">全部启动</span>
+                        <i class="header-overflow-check" data-lucide="check" aria-hidden="true"></i>
+                      </button>
+                      <button
+                        type="button"
+                        class="header-overflow-item header-overflow-radio"
+                        role="menuitemradio"
+                        aria-checked="false"
+                        data-log-session="current"
+                      >
+                        <span class="header-overflow-item-label">本次启动</span>
+                        <i class="header-overflow-check" data-lucide="check" aria-hidden="true"></i>
+                      </button>
+                    </div>
+                  </div>
+                  <div
+                    id="log-submenu-level"
+                    class="header-overflow-menu header-overflow-subcard"
+                    role="menu"
+                    popover="manual"
+                    hidden
+                    data-parent-menu="logs-overflow-menu"
+                    data-owner-trigger="btn-log-submenu-level"
+                    aria-label="日志级别筛选"
+                  >
+                    <button
+                      type="button"
+                      class="header-overflow-item header-overflow-subcard-header"
+                      data-submenu-close
+                    >
+                      <i data-lucide="sliders-horizontal"></i>
+                      <span class="header-overflow-item-label">日志级别</span>
+                      <i class="header-overflow-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
+                    </button>
+                    <div class="header-overflow-subcard-body">
+                      <div class="header-overflow-divider" role="separator"></div>
                       <button
                         type="button"
                         class="header-overflow-item header-overflow-radio is-selected"
@@ -1071,28 +1120,10 @@
                         aria-checked="true"
                         data-log-level="all"
                       >
+                        <span class="header-overflow-item-label">全部级别</span>
                         <i class="header-overflow-check" data-lucide="check" aria-hidden="true"></i>
-                        <span>全部级别</span>
                       </button>
                     </div>
-                    <div class="header-overflow-divider" role="separator"></div>
-                    <button id="btn-router-logs-refresh" class="header-overflow-item" type="button" role="menuitem" hidden>
-                      <i data-lucide="refresh-cw"></i>
-                      <span>刷新路由日志</span>
-                    </button>
-                    <button id="btn-diagnostic-bundle" class="header-overflow-item" type="button" role="menuitem">
-                      <i data-lucide="shield-check"></i>
-                      <span>复制诊断包</span>
-                    </button>
-                    <button id="btn-export-logs" class="header-overflow-item" type="button" role="menuitem">
-                      <i data-lucide="download"></i>
-                      <span>导出日志</span>
-                    </button>
-                    <div class="header-overflow-divider" role="separator"></div>
-                    <button id="btn-clear-logs" class="header-overflow-item is-danger" type="button" role="menuitem">
-                      <i data-lucide="trash-2"></i>
-                      <span>清空日志</span>
-                    </button>
                   </div>
                 </div>
               </div>

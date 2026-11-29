@@ -16,6 +16,38 @@ export function evalSpring(t: number, stiffness: number, ratio: number): number 
   return 1 - env * (Math.cos(wd * t) + ((zeta * w0) / wd) * Math.sin(wd * t));
 }
 
+/** Advances a damped harmonic spring state by `dt` seconds. */
+export function stepSpring(
+  value: number,
+  velocity: number,
+  target: number,
+  omega: number,
+  zeta: number,
+  dt: number,
+): [number, number] {
+  const alpha = zeta * omega;
+  const delta = value - target;
+  const decay = Math.exp(-alpha * dt);
+  if (zeta < 0.999) {
+    const omegaD = omega * Math.sqrt(1 - zeta * zeta);
+    const cos = Math.cos(omegaD * dt);
+    const sin = Math.sin(omegaD * dt);
+    const b = (velocity + alpha * delta) / omegaD;
+    const nextValue = target + (delta * cos + b * sin) * decay;
+    const nextVelocity = (
+      velocity * cos
+      - ((alpha * velocity + omega * omega * delta) / omegaD) * sin
+    ) * decay;
+    return [nextValue, nextVelocity];
+  }
+  const k = velocity + omega * delta;
+  const exp = Math.exp(-omega * dt);
+  return [
+    target + (delta + k * dt) * exp,
+    (velocity - omega * k * dt) * exp,
+  ];
+}
+
 /** Matches FlClash prism_popup riseAndFall pulse curve for dip/lift/blur bumps. */
 export function riseAndFall(t: number, peak: number, shape: number): number {
   if (t <= 0 || peak <= 0) return 0;
