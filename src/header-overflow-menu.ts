@@ -20,6 +20,8 @@ export interface HeaderOverflowMenusOptions {
 
 export interface HeaderOverflowMenusController {
   closeAll: (immediate?: boolean) => void;
+  hasOpenMenu: () => boolean;
+  handleBack: () => boolean;
   openMenu: (menuId: string, keyboard?: boolean) => void;
   closeMenu: (menuId: string, immediate?: boolean) => void;
   setTriggerDot: (triggerOrId: string | HTMLElement, active: boolean) => void;
@@ -43,7 +45,9 @@ interface MenuLayoutMetrics {
   cardTop: number;
   cardWidth: number;
   cardHeight: number;
+  contentWidth: number;
   maxHeight: number;
+  isScrollable: boolean;
   targetRadius: number;
   triggerLeft: number;
   triggerTop: number;
@@ -85,6 +89,8 @@ interface SubcardLayoutMetrics {
   targetWidth: number;
   targetHeight: number;
   targetRight: number;
+  borderX: number;
+  isScrollable: boolean;
   cardInset: number;
   itemRadius: number;
   cardRadius: number;
@@ -212,8 +218,24 @@ class OverflowMenuInstance {
   private layoutMetrics: MenuLayoutMetrics | null = null;
   private elasticFrame: number | null = null;
   private elastic = { x: 0, y: 0, sx: 1, sy: 1 };
+  private subcardElasticFrame: number | null = null;
+  private subcardElastic = { x: 0, y: 0, sx: 1, sy: 1 };
   private wheelPullY = 0;
   private wheelBounceTimer: number | null = null;
+  private subcardWheelPullY = 0;
+  private subcardWheelBounceTimer: number | null = null;
+  private touchSurface: 'menu' | 'subcard' | null = null;
+  private touchId: number | null = null;
+  private touchStartX = 0;
+  private touchStartY = 0;
+  private touchLastY = 0;
+  private touchMoved = false;
+  private touchPreventedNativeScroll = false;
+  private touchElasticActive = false;
+  private touchAnchorY: number | null = null;
+  private touchBoundaryMode: 'top' | 'bottom' | 'edge' | null = null;
+  private touchSurfaceRect: { left: number; top: number; width: number; height: number } | null = null;
+  private ignoreClickUntil = 0;
   private scrollAncestors: Element[] = [];
   private scrollPositions = new WeakMap<Element, { top: number; left: number }>();
 
@@ -313,6 +335,33 @@ class OverflowMenuInstance {
     this.innerWrap.style.width = '';
   }
 
+  private clearTouchState(): void {
+    this.touchSurface = null;
+    this.touchId = null;
+    this.touchMoved = false;
+    this.touchPreventedNativeScroll = false;
+    this.touchElasticActive = false;
+    this.touchAnchorY = null;
+    this.touchBoundaryMode = null;
+    this.touchSurfaceRect = null;
+  }
+
+  private clearSubcardElasticState(resetTransform = true): void {
+    if (this.subcardElasticFrame !== null) {
+      cancelAnimationFrame(this.subcardElasticFrame);
+      this.subcardElasticFrame = null;
+    }
+    if (this.subcardWheelBounceTimer !== null) {
+      window.clearTimeout(this.subcardWheelBounceTimer);
+      this.subcardWheelBounceTimer = null;
+    }
+    this.subcardWheelPullY = 0;
+    this.subcardElastic = { x: 0, y: 0, sx: 1, sy: 1 };
+    if (resetTransform && this.activeSubcard && !this.activeSubcard.folding && !this.activeSubcard.subcard.classList.contains('is-morphing')) {
+      this.activeSubcard.subcard.style.transform = 'translate3d(0.00px, 0.00px, 0)';
+    }
+  }
+
   private clearElasticState(): void {
     if (this.elasticFrame !== null) {
       cancelAnimationFrame(this.elasticFrame);
@@ -327,6 +376,8 @@ class OverflowMenuInstance {
     if (this.morphMode === null && !this.activeSubcard) {
       this.menu.style.transform = '';
     }
+    this.clearSubcardElasticState(true);
+    this.clearTouchState();
   }
 
   private applyElasticTransform(x: number, y: number, sx: number, sy: number): void {
@@ -338,7 +389,52 @@ class OverflowMenuInstance {
         : `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
   }
 
-  private springElasticBack(): void {
+  private applySubcardElasticTransform(x: number, y: number, sx: number, sy: number): void {
+    this.subcardElastic = { x, y, sx, sy };
+    const active = this.activeSubcard;
+    if (!active || active.folding || active.subcard.classList.contains('is-morphing')) return;
+    active.subcard.style.transform =
+      Math.abs(x) < 0.05 && Math.abs(y) < 0.05 && Math.abs(sx - 1) < 0.0005 && Math.abs(sy - 1) < 0.0005
+        ? 'translate3d(0.00px, 0.00px, 0)'
+        : `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+  }
+
+  private applySurfaceElasticTransform(surface: 'menu' | 'subcard', x: number, y: number, sx: number, sy: number): void {
+    if (surface === 'subcard') {
+      this.applySubcardElasticTransform(x, y, sx, sy);
+    } else {
+      this.applyElasticTransform(x, y, sx, sy);
+    }
+  }
+
+  private springElasticBack(surface: 'menu' | 'subcard' = 'menu'): void {
+    if (surface === 'subcard') {
+      if (this.subcardElasticFrame !== null) cancelAnimationFrame(this.subcardElasticFrame);
+      const from = { ...this.subcardElastic };
+      if (Math.abs(from.x) < 0.2 && Math.abs(from.y) < 0.2 && Math.abs(from.sx - 1) < 0.002 && Math.abs(from.sy - 1) < 0.002) {
+        this.clearSubcardElasticState(true);
+        return;
+      }
+      const started = performance.now();
+      const step = (now: number) => {
+        const active = this.activeSubcard;
+        if (!active || active.folding || active.subcard.classList.contains('is-morphing') || !this.isOpenState) {
+          this.subcardElasticFrame = null;
+          return;
+        }
+        const elapsedSec = (now - started) / 1000;
+        const t = elapsedSec >= 0.28 ? 1 : evalSpring(elapsedSec, 380, 0.72);
+        this.applySubcardElasticTransform(lerp(from.x, 0, t), lerp(from.y, 0, t), lerp(from.sx, 1, t), lerp(from.sy, 1, t));
+        if (elapsedSec >= 0.28) {
+          this.subcardElasticFrame = null;
+          this.applySubcardElasticTransform(0, 0, 1, 1);
+          return;
+        }
+        this.subcardElasticFrame = requestAnimationFrame(step);
+      };
+      this.subcardElasticFrame = requestAnimationFrame(step);
+      return;
+    }
     if (this.elasticFrame !== null) cancelAnimationFrame(this.elasticFrame);
     const from = { ...this.elastic };
     if (Math.abs(from.x) < 0.2 && Math.abs(from.y) < 0.2 && Math.abs(from.sx - 1) < 0.002 && Math.abs(from.sy - 1) < 0.002) {
@@ -364,6 +460,182 @@ class OverflowMenuInstance {
     this.elasticFrame = requestAnimationFrame(step);
   }
 
+  shouldIgnoreClick(): boolean {
+    return performance.now() < this.ignoreClickUntil;
+  }
+
+  private findTouchById(list: TouchList, id: number): Touch | null {
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i].identifier === id) return list[i];
+    }
+    return null;
+  }
+
+  handleTouchStart(event: TouchEvent, surface: 'menu' | 'subcard'): void {
+    event.stopPropagation();
+    if (!this.isOpenState || event.touches.length !== 1) return;
+    if (surface === 'menu' && (this.morphMode !== null || this.hasSubcardOpen())) return;
+    if (
+      surface === 'subcard'
+      && (!this.activeSubcard || this.activeSubcard.folding || this.activeSubcard.subcard.classList.contains('is-morphing'))
+    ) {
+      return;
+    }
+    if (surface === 'menu') {
+      if (this.elasticFrame !== null) {
+        cancelAnimationFrame(this.elasticFrame);
+        this.elasticFrame = null;
+      }
+    } else if (this.subcardElasticFrame !== null) {
+      cancelAnimationFrame(this.subcardElasticFrame);
+      this.subcardElasticFrame = null;
+    }
+    const touch = event.touches[0];
+    this.touchSurface = surface;
+    this.touchId = touch.identifier;
+    this.touchStartX = touch.clientX;
+    this.touchStartY = touch.clientY;
+    this.touchLastY = touch.clientY;
+    this.touchMoved = false;
+    this.touchPreventedNativeScroll = false;
+    this.touchElasticActive = false;
+    this.touchAnchorY = null;
+    this.touchBoundaryMode = null;
+    if (surface === 'menu') {
+      const m = this.layoutMetrics;
+      this.touchSurfaceRect = m
+        ? { left: m.cardLeft, top: m.cardTop, width: m.cardWidth, height: m.cardHeight }
+        : this.menu.getBoundingClientRect();
+    } else {
+      const sm = this.activeSubcard!.metrics;
+      this.touchSurfaceRect = {
+        left: sm.targetLeft,
+        top: sm.targetTop,
+        width: sm.targetWidth,
+        height: sm.targetHeight,
+      };
+    }
+  }
+
+  handleTouchMove(event: TouchEvent, surface: 'menu' | 'subcard'): void {
+    event.stopPropagation();
+    if (surface === 'menu' && this.hasSubcardOpen()) {
+      if (event.cancelable) event.preventDefault();
+      return;
+    }
+    if (this.touchId === null || this.touchSurface !== surface || !this.isOpenState) return;
+    if (surface === 'menu' && this.morphMode !== null) return;
+    if (
+      surface === 'subcard'
+      && (!this.activeSubcard || this.activeSubcard.folding || this.activeSubcard.subcard.classList.contains('is-morphing'))
+    ) {
+      return;
+    }
+    const touch = this.findTouchById(event.touches, this.touchId);
+    if (!touch) return;
+    const dist = Math.hypot(touch.clientX - this.touchStartX, touch.clientY - this.touchStartY);
+    const stepDy = touch.clientY - this.touchLastY;
+    this.touchLastY = touch.clientY;
+    if (!this.touchMoved) {
+      if (dist <= 6) return;
+      this.touchMoved = true;
+    }
+    if (event.cancelable) {
+      event.preventDefault();
+      this.touchPreventedNativeScroll = true;
+    }
+
+    const el = surface === 'subcard' ? this.activeSubcard!.subcard : this.menu;
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const rect = this.touchSurfaceRect ?? el.getBoundingClientRect();
+    const cardLeft = rect.left;
+    const cardTop = rect.top;
+    const cardRight = cardLeft + rect.width;
+    const cardBottom = cardTop + rect.height;
+    const outsideX = touch.clientX < cardLeft || touch.clientX > cardRight;
+    const outsideY = touch.clientY < cardTop || touch.clientY > cardBottom;
+
+    if (maxScroll > 1 && !this.touchElasticActive && !outsideX && !outsideY) {
+      if (this.touchPreventedNativeScroll) {
+        const nextScrollTop = el.scrollTop - stepDy;
+        if (nextScrollTop >= 0 && nextScrollTop <= maxScroll) {
+          el.scrollTop = nextScrollTop;
+          return;
+        }
+        el.scrollTop = nextScrollTop < 0 ? 0 : maxScroll;
+        this.touchElasticActive = true;
+        this.touchBoundaryMode = nextScrollTop < 0 ? 'top' : 'bottom';
+        this.touchAnchorY = touch.clientY;
+      } else {
+        const atTop = el.scrollTop <= 0.5 && stepDy > 0;
+        const atBottom = el.scrollTop >= maxScroll - 0.5 && stepDy < 0;
+        if (!atTop && !atBottom) return;
+        this.touchElasticActive = true;
+        this.touchBoundaryMode = atTop ? 'top' : 'bottom';
+        this.touchAnchorY = touch.clientY;
+      }
+    }
+
+    if (!this.touchElasticActive) {
+      this.touchElasticActive = true;
+      this.touchBoundaryMode = maxScroll <= 1 || outsideX || outsideY
+        ? 'edge'
+        : el.scrollTop <= 0.5 && stepDy > 0
+          ? 'top'
+          : 'bottom';
+      this.touchAnchorY = touch.clientY < cardTop ? cardTop : touch.clientY > cardBottom ? cardBottom : touch.clientY;
+    }
+
+    if (maxScroll > 1 && !outsideX && !outsideY && this.touchAnchorY !== null) {
+      const relY = touch.clientY - this.touchAnchorY;
+      if ((this.touchBoundaryMode === 'top' && relY < 0) || (this.touchBoundaryMode === 'bottom' && relY > 0)) {
+        this.touchElasticActive = false;
+        this.touchAnchorY = null;
+        this.touchBoundaryMode = null;
+        this.applySurfaceElasticTransform(surface, 0, 0, 1, 1);
+        if (this.touchPreventedNativeScroll) {
+          el.scrollTop = clamp(el.scrollTop - relY, 0, maxScroll);
+        }
+        return;
+      }
+    }
+
+    const clampedX = clamp(touch.clientX, cardLeft, cardRight);
+    const clampedStartX = clamp(this.touchStartX, cardLeft, cardRight);
+    const rawX = (clampedX - clampedStartX) * 0.16 + (touch.clientX - clampedX) * 0.85;
+
+    let rawY = 0;
+    if (maxScroll <= 1) {
+      const clampedY = clamp(touch.clientY, cardTop, cardBottom);
+      const clampedStartY = clamp(this.touchStartY, cardTop, cardBottom);
+      rawY = (clampedY - clampedStartY) * 0.32 + (touch.clientY - clampedY) * 0.9;
+    } else if (this.touchAnchorY !== null) {
+      rawY = touch.clientY - this.touchAnchorY;
+    }
+
+    const pullX = rubberBand(rawX, 10);
+    const pullY = rubberBand(rawY, 18);
+    const pullMag = Math.hypot(pullX, pullY);
+    const swell = 1 + Math.min(0.012, pullMag / 450);
+    const stretchY = 1 + Math.min(0.026, Math.abs(pullY) / 400);
+    this.applySurfaceElasticTransform(surface, pullX, pullY, swell / Math.sqrt(stretchY), swell * stretchY);
+  }
+
+  handleTouchEnd(event: TouchEvent, surface: 'menu' | 'subcard'): void {
+    event.stopPropagation();
+    if (this.touchId === null || this.touchSurface !== surface) return;
+    if (this.findTouchById(event.touches, this.touchId)) return;
+    const moved = this.touchMoved;
+    const wasElastic = this.touchElasticActive;
+    this.clearTouchState();
+    if (moved) {
+      this.ignoreClickUntil = performance.now() + 200;
+    }
+    if (wasElastic && this.isOpenState) {
+      this.springElasticBack(surface);
+    }
+  }
+
   handleWheel(event: WheelEvent): void {
     if (!this.isOpenState || !event.deltaY) return;
     event.preventDefault();
@@ -387,7 +659,36 @@ class OverflowMenuInstance {
         this.wheelBounceTimer = window.setTimeout(() => {
           this.wheelBounceTimer = null;
           this.wheelPullY = 0;
-          this.springElasticBack();
+          this.springElasticBack('menu');
+        }, 90);
+      }
+    }
+  }
+
+  handleSubcardWheel(event: WheelEvent, subcard: HTMLElement): void {
+    if (!this.isOpenState || !event.deltaY || this.activeSubcard?.subcard !== subcard) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const unit = event.deltaMode === 1 ? 20 : event.deltaMode === 2 ? subcard.clientHeight : 1;
+    const delta = event.deltaY * unit;
+    const prevTop = subcard.scrollTop;
+    const maxScroll = Math.max(0, subcard.scrollHeight - subcard.clientHeight);
+    if (maxScroll > 1) {
+      subcard.scrollTop += delta;
+    }
+    if (!this.activeSubcard.folding && !subcard.classList.contains('is-morphing')) {
+      const atTop = prevTop <= 0.5 && delta < 0;
+      const atBottom = prevTop >= maxScroll - 0.5 && delta > 0;
+      if (atTop || atBottom || maxScroll <= 1) {
+        this.subcardWheelPullY = clamp(this.subcardWheelPullY - delta * 0.45, -72, 72);
+        const pullY = rubberBand(this.subcardWheelPullY, 12);
+        const stretchY = 1 + Math.min(0.022, Math.abs(pullY) / 420);
+        this.applySubcardElasticTransform(0, pullY, 1 / Math.sqrt(stretchY), stretchY);
+        if (this.subcardWheelBounceTimer !== null) window.clearTimeout(this.subcardWheelBounceTimer);
+        this.subcardWheelBounceTimer = window.setTimeout(() => {
+          this.subcardWheelBounceTimer = null;
+          this.subcardWheelPullY = 0;
+          this.springElasticBack('subcard');
         }, 90);
       }
     }
@@ -422,6 +723,7 @@ class OverflowMenuInstance {
   }
 
   private hideSubcardNow(restoreTriggerFocus = false): void {
+    this.clearSubcardElasticState(false);
     const active = this.activeSubcard;
     if (!active) {
       this.resetParentRecedeStyles();
@@ -443,6 +745,7 @@ class OverflowMenuInstance {
     ss.width = '';
     ss.height = '';
     ss.maxHeight = '';
+    ss.touchAction = '';
     ss.borderRadius = '';
     ss.transform = '';
     ss.opacity = '';
@@ -539,10 +842,12 @@ class OverflowMenuInstance {
     inner.style.transform = '';
 
     const measured = subcard.getBoundingClientRect();
+    const borderX = (Number.parseFloat(csSub.borderLeftWidth) || 0) + (Number.parseFloat(csSub.borderRightWidth) || 0);
     const borderY = (Number.parseFloat(csSub.borderTopWidth) || 0) + (Number.parseFloat(csSub.borderBottomWidth) || 0);
     const naturalH = Math.ceil(Math.max(measured.height, inner.scrollHeight + borderY));
     const targetWidth = Math.round(clamp(Math.max(measured.width, scaledMinW), scaledMinW, Math.min(312, maxViewportW)));
     const targetHeight = Math.round(clamp(naturalH, Math.max(ownerHeight + cardInset * 2, 76), availableH));
+    const isScrollable = naturalH > targetHeight + 1;
 
     subcard.style.minWidth = prevMinW;
     subcard.style.maxWidth = prevMaxW;
@@ -575,6 +880,8 @@ class OverflowMenuInstance {
       targetWidth,
       targetHeight,
       targetRight: targetLeft + targetWidth,
+      borderX,
+      isScrollable,
       cardInset,
       itemRadius,
       cardRadius,
@@ -633,7 +940,7 @@ class OverflowMenuInstance {
     const glassT = clamp(settled / 0.35, 0, 1);
     ss.opacity = glassT.toFixed(3);
 
-    inner.style.width = `${outerW.toFixed(1)}px`;
+    inner.style.width = `${Math.max(0, outerW - metrics.borderX).toFixed(1)}px`;
     inner.style.transform = `translate3d(${innerDx.toFixed(2)}px, ${innerDy.toFixed(2)}px, 0)`;
 
     if (chevronEl) {
@@ -680,9 +987,10 @@ class OverflowMenuInstance {
           state.unfold = 1;
           state.velocity = 0;
           state.subcard.classList.remove('is-morphing');
-          state.inner.style.width = `${state.metrics.targetWidth}px`;
-          state.inner.style.transform = '';
           this.applySubcardFrame(state);
+          state.inner.style.width = '';
+          state.inner.style.transform = '';
+          state.subcard.style.touchAction = state.metrics.isScrollable ? 'pan-y' : 'none';
         }
         return;
       }
@@ -781,11 +1089,13 @@ class OverflowMenuInstance {
     this.applySubcardFrame(state);
 
     if (immediate) {
-      inner.style.width = `${metrics.targetWidth}px`;
+      inner.style.width = '';
       inner.style.transform = '';
+      subcard.style.touchAction = metrics.isScrollable ? 'pan-y' : 'none';
       if (bodyEl) bodyEl.style.opacity = '1';
       subcard.style.opacity = '1';
     } else {
+      subcard.style.touchAction = 'none';
       this.runSubcardSpring();
     }
 
@@ -800,6 +1110,7 @@ class OverflowMenuInstance {
   closeSubmenu(immediate = false, restoreFocus = true): boolean {
     const active = this.activeSubcard;
     if (!active) return false;
+    this.clearSubcardElasticState(false);
     if (immediate || prefersReducedMotion()) {
       this.hideSubcardNow(restoreFocus);
       return true;
@@ -807,6 +1118,7 @@ class OverflowMenuInstance {
     if (active.folding) return true;
 
     active.folding = true;
+    active.subcard.style.touchAction = 'none';
     active.subcard.classList.remove('is-open');
     active.subcard.classList.add('is-closing', 'is-morphing');
     active.ownerTrigger.setAttribute('aria-expanded', 'false');
@@ -852,6 +1164,7 @@ class OverflowMenuInstance {
     this.menu.style.right = '';
     this.menu.style.bottom = '';
     this.menu.style.maxHeight = '';
+    this.menu.style.touchAction = '';
     this.layoutMetrics = null;
     this.onDidClose?.(this);
   }
@@ -887,10 +1200,14 @@ class OverflowMenuInstance {
 
     const measuredRect = this.menu.getBoundingClientRect();
     const cs = getComputedStyle(this.menu);
+    const padX = (Number.parseFloat(cs.paddingLeft) || 0) + (Number.parseFloat(cs.paddingRight) || 0);
+    const borderX = (Number.parseFloat(cs.borderLeftWidth) || 0) + (Number.parseFloat(cs.borderRightWidth) || 0);
     const borderY = (Number.parseFloat(cs.borderTopWidth) || 0) + (Number.parseFloat(cs.borderBottomWidth) || 0);
     const naturalHeight = Math.ceil(Math.max(measuredRect.height, this.menu.scrollHeight + borderY));
     const cardWidth = Math.round(clamp(measuredRect.width || 212, 200, Math.min(286, vpWidth - pad * 2)));
     const cardHeight = Math.round(clamp(naturalHeight, Math.max(44, triggerRect.height), availableHeight));
+    const contentWidth = Math.max(0, cardWidth - padX - borderX);
+    const isScrollable = naturalHeight > cardHeight + 1;
 
     const maxLeft = Math.max(vpLeft + pad, vpRight - pad - cardWidth);
     const cardLeft = Math.round(clamp(alignRight - cardWidth, vpLeft + pad, maxLeft));
@@ -928,6 +1245,7 @@ class OverflowMenuInstance {
     } else {
       this.menu.style.width = `${cardWidth}px`;
       this.menu.style.maxHeight = prevMaxHeight || `${availableHeight}px`;
+      this.menu.style.touchAction = isScrollable ? 'pan-y' : 'none';
     }
 
     const metrics: MenuLayoutMetrics = {
@@ -935,7 +1253,9 @@ class OverflowMenuInstance {
       cardTop,
       cardWidth,
       cardHeight,
+      contentWidth,
       maxHeight: availableHeight,
+      isScrollable,
       targetRadius,
       triggerLeft: triggerRect.left,
       triggerTop: triggerRect.top,
@@ -970,6 +1290,7 @@ class OverflowMenuInstance {
     if (!m || prefersReducedMotion()) {
       this.anchor.classList.add('is-trigger-hidden');
       this.menu.classList.add('is-open');
+      if (m) this.menu.style.touchAction = m.isScrollable ? 'pan-y' : 'none';
       return;
     }
 
@@ -979,7 +1300,8 @@ class OverflowMenuInstance {
     this.anchor.classList.add('is-morphing');
     this.menu.classList.add('is-morphing', 'is-open');
     this.anchor.classList.remove('is-trigger-hidden');
-    this.innerWrap.style.width = `${m.cardWidth}px`;
+    this.innerWrap.style.width = `${m.contentWidth}px`;
+    this.menu.style.touchAction = 'none';
 
     const isAndroid = document.body.classList.contains('is-android');
     const startW = fromState ? fromState.width : m.triggerWidth;
@@ -1096,9 +1418,11 @@ class OverflowMenuInstance {
       } else {
         this.clearMorphContainerStyles();
         if (this.isOpenState) {
+          const settledMetrics = this.layoutMetrics || m;
           this.clearTriggerInlineStyles();
           this.anchor.classList.add('is-trigger-hidden');
-          this.menu.style.width = `${(this.layoutMetrics || m).cardWidth}px`;
+          this.menu.style.width = `${settledMetrics.cardWidth}px`;
+          this.menu.style.touchAction = settledMetrics.isScrollable ? 'pan-y' : 'none';
         }
       }
     };
@@ -1124,7 +1448,8 @@ class OverflowMenuInstance {
     this.menu.classList.remove('is-open');
     this.menu.classList.add('is-closing', 'is-morphing');
     this.anchor.classList.remove('is-trigger-hidden');
-    this.innerWrap.style.width = `${m.cardWidth}px`;
+    this.innerWrap.style.width = `${m.contentWidth}px`;
+    this.menu.style.touchAction = 'none';
 
     this.trigger.style.opacity = '0';
     this.trigger.style.pointerEvents = 'none';
@@ -1481,11 +1806,32 @@ export function setupHeaderOverflowMenus(options: HeaderOverflowMenusOptions = {
       instance.handleMenuKeydown(event);
     }, { signal });
 
+    menu.addEventListener('touchstart', event => {
+      instance.handleTouchStart(event, 'menu');
+    }, { passive: true, signal });
+
+    menu.addEventListener('touchmove', event => {
+      instance.handleTouchMove(event, 'menu');
+    }, { passive: false, signal });
+
+    menu.addEventListener('touchend', event => {
+      instance.handleTouchEnd(event, 'menu');
+    }, { passive: true, signal });
+
+    menu.addEventListener('touchcancel', event => {
+      instance.handleTouchEnd(event, 'menu');
+    }, { passive: true, signal });
+
     menu.addEventListener('wheel', event => {
       instance.handleWheel(event);
     }, { passive: false, signal });
 
     menu.addEventListener('click', event => {
+      if (event.isTrusted && instance.shouldIgnoreClick()) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const target = event.target instanceof Element ? event.target : null;
 
       // Receding parent menu acts like an overlay backdrop: any tap folds the active subcard.
@@ -1523,7 +1869,32 @@ export function setupHeaderOverflowMenus(options: HeaderOverflowMenusOptions = {
         instance.handleMenuKeydown(event);
       }, { signal });
 
+      subcard.addEventListener('touchstart', event => {
+        instance.handleTouchStart(event, 'subcard');
+      }, { passive: true, signal });
+
+      subcard.addEventListener('touchmove', event => {
+        instance.handleTouchMove(event, 'subcard');
+      }, { passive: false, signal });
+
+      subcard.addEventListener('touchend', event => {
+        instance.handleTouchEnd(event, 'subcard');
+      }, { passive: true, signal });
+
+      subcard.addEventListener('touchcancel', event => {
+        instance.handleTouchEnd(event, 'subcard');
+      }, { passive: true, signal });
+
+      subcard.addEventListener('wheel', event => {
+        instance.handleSubcardWheel(event, subcard);
+      }, { passive: false, signal });
+
       subcard.addEventListener('click', event => {
+        if (event.isTrusted && instance.shouldIgnoreClick()) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         const target = event.target instanceof Element ? event.target : null;
         if (!target) return;
 
@@ -1779,8 +2150,30 @@ export function setupHeaderOverflowMenus(options: HeaderOverflowMenusOptions = {
   setLogFilterValues({ session: 'all', level: 'all', activeModule: '' });
   setLogSourceMode('local', false);
 
+  const hasOpenMenu = (): boolean => {
+    for (const instance of instances.values()) {
+      if (instance.isOpen()) return true;
+    }
+    return false;
+  };
+
+  const handleBack = (): boolean => {
+    for (const instance of instances.values()) {
+      if (!instance.isOpen()) continue;
+      if (instance.hasSubcardOpen()) {
+        instance.closeSubmenu(false, true);
+      } else {
+        instance.close();
+      }
+      return true;
+    }
+    return false;
+  };
+
   const controller: HeaderOverflowMenusController = {
     closeAll,
+    hasOpenMenu,
+    handleBack,
     openMenu: (menuId, keyboard = false) => {
       instances.get(menuId)?.open(keyboard ? 'first' : 'none');
     },

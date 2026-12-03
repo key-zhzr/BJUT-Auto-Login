@@ -5,6 +5,7 @@
  */
 
 :root[data-theme="basic"] {
+  --basic-modal-scrim-base: rgba(2, 6, 18, 0.56);
   --basic-modal-scrim: rgba(2, 6, 18, calc(0.56 * var(--basic-modal-scrim-alpha, 1)));
   --basic-modal-surface: #192437;
   --basic-modal-border: rgba(255, 255, 255, 0.11);
@@ -23,6 +24,7 @@
 }
 
 :root[data-theme="basic"][data-color-scheme="light"] {
+  --basic-modal-scrim-base: rgba(15, 23, 42, 0.36);
   --basic-modal-scrim: rgba(15, 23, 42, calc(0.36 * var(--basic-modal-scrim-alpha, 1)));
   --basic-modal-surface: #ffffff;
   --basic-modal-border: rgba(15, 23, 42, 0.09);
@@ -83,8 +85,7 @@
     visibility 0s linear 190ms;
 }
 
-:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content,
-:root[data-theme="basic"] body.is-android .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content {
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content {
   border: 1px solid var(--basic-modal-border);
   border-radius: 26px;
   padding: 22px 22px 20px;
@@ -100,6 +101,10 @@
   opacity: 1;
   animation: basicModalOpen 310ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
   transition: none;
+}
+
+:root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay).is-modal-settled .modal-content {
+  animation: none;
 }
 
 :root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay).hidden .modal-content,
@@ -429,26 +434,62 @@
     justify-content: center;
     padding: 0;
     overflow: hidden;
+    background: transparent;
+    opacity: 1;
+    visibility: visible;
+    transition: visibility 0s linear 0s;
   }
 
-  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content,
-  :root[data-theme="basic"] body.is-android .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content {
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay)::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: var(--basic-modal-scrim-base);
+    opacity: var(--basic-modal-scrim-alpha, 1);
+    pointer-events: none;
+    transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).hidden,
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).is-closing {
+    opacity: 1;
+    visibility: hidden;
+    pointer-events: none;
+    transition: visibility 0s linear 215ms;
+  }
+
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).hidden::before,
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).is-closing::before {
+    opacity: 0;
+    transition: opacity 200ms cubic-bezier(0.32, 0, 0.67, 0);
+  }
+
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content {
+    position: relative;
+    z-index: 1;
     width: 100%;
     max-width: 100%;
     max-height: calc(100dvh - max(24px, var(--safe-top) + 12px));
     margin: 0;
     padding: 10px 18px calc(18px + var(--safe-bottom));
+    overscroll-behavior: contain;
     border-radius: 26px 26px 0 0;
     border-left: none;
     border-right: none;
     border-bottom: none;
     box-shadow:
       var(--basic-modal-sheet-shadow),
+      0 40px 0 0 var(--basic-modal-surface),
       inset 0 1px 0 var(--basic-modal-top-highlight);
     transform: translate3d(0, 0, 0);
     opacity: 1;
     animation: basicSheetOpen 320ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
     transition: none;
+  }
+
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).is-modal-settled .modal-content {
+    animation: none;
   }
 
   :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).hidden .modal-content,
@@ -463,10 +504,18 @@
     transition: none !important;
   }
 
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).is-modal-dragging::before {
+    transition: none !important;
+  }
+
   :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).is-modal-dragging .modal-content {
     animation: none !important;
     transition: none !important;
     will-change: transform;
+  }
+
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).is-modal-snapping::before {
+    transition: opacity 280ms cubic-bezier(0.16, 1, 0.3, 1) !important;
   }
 
   :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).is-modal-snapping .modal-content {
@@ -592,6 +641,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   :root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay),
+  :root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay)::before,
   :root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content {
     animation: none !important;
     transition-duration: 0.01ms !important;

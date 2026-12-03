@@ -360,9 +360,13 @@ class NetworkHelper {
             }?.address?.hostAddress?.substringBefore('%').orEmpty()
 
         private fun ipv6Ready(item: android.net.LinkAddress): Boolean {
+            val flags = item.flags
             val unavailable = android.system.OsConstants.IFA_F_DEPRECATED or
-                android.system.OsConstants.IFA_F_TENTATIVE or android.system.OsConstants.IFA_F_DADFAILED
-            return (item.flags and unavailable) == 0
+                android.system.OsConstants.IFA_F_DADFAILED
+            val tentative = (flags and android.system.OsConstants.IFA_F_TENTATIVE) != 0
+            val optimistic = (flags and android.system.OsConstants.IFA_F_OPTIMISTIC) != 0
+            // Android can use optimistic addresses while duplicate address detection finishes.
+            return (flags and unavailable) == 0 && (!tentative || optimistic)
         }
 
         private fun transportCandidateScore(

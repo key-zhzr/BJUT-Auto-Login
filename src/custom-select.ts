@@ -702,8 +702,14 @@ export class CustomSelect {
       if (element) observer.observe(element, { box: 'border-box' });
     }
   }
-  static closeOpen(immediate = false): void {
-    CustomSelect.openInstance?.close(immediate);
+  static hasOpen(): boolean {
+    return CustomSelect.openInstance !== null;
+  }
+  static closeOpen(immediate = false): boolean {
+    const current = CustomSelect.openInstance;
+    if (!current) return false;
+    current.close(immediate);
+    return true;
   }
   close(immediate = false) {
     if (CustomSelect.openInstance === this) {

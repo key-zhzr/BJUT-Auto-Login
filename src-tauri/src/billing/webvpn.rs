@@ -4,6 +4,9 @@ use super::*;
 
 pub(crate) const ORIGIN: &str = "https://webvpn.bjut.edu.cn";
 pub(crate) const HOST: &str = "webvpn.bjut.edu.cn";
+const CAS_HOST: &str = "cas.bjut.edu.cn";
+const CAS_SERVICE: &str = "https://webvpn.bjut.edu.cn/login?cas_login=true";
+const SESSION_MAX_AGE: Duration = Duration::from_secs(8 * 3600);
 pub(crate) const BILLING_PREFIX: &str =
     "/https/77726476706e69737468656265737421faf152992b362652741d9de29d51367b6c5c";
 const CAS_PREFIX: &str = "/https/77726476706e69737468656265737421f3f652d2253a7d44300d8db9d6562d";
@@ -13,6 +16,7 @@ const PORTAL_PREFIX: &str =
 #[derive(Clone)]
 pub(crate) struct Session {
     pub(crate) id: String,
+    visitor: String,
     pub(crate) client: Client,
     pub(crate) cookies: CookieJar,
 }
@@ -48,24 +52,6 @@ pub(crate) struct LoginStatus {
     message: String,
 }
 
-#[derive(Debug)]
-enum LoginError {
-    BrowserRequired,
-    Message(String),
-}
-
-impl From<String> for LoginError {
-    fn from(message: String) -> Self {
-        Self::Message(message)
-    }
-}
-
-impl From<&str> for LoginError {
-    fn from(message: &str) -> Self {
-        Self::Message(message.into())
-    }
-}
-
 impl Manager {
     pub(crate) fn bind_credentials(&mut self, stamp: [u8; 32]) {
         if self.credential_stamp != Some(stamp) {
@@ -80,7 +66,7 @@ impl Manager {
     pub(crate) fn session(&self, account: &str) -> Result<Session, String> {
         self.ready
             .as_ref()
-            .filter(|(user, _, time)| user == account && time.elapsed() < Duration::from_secs(8 * 3600))
+            .filter(|(user, _, time)| user == account && time.elapsed() < SESSION_MAX_AGE)
             .map(|(_, session, _)| session.clone())
             .ok_or_else(|| "请先完成校外 WebVPN 登录".into())
     }
@@ -99,8 +85,7 @@ impl Manager {
         password: &str,
         captcha: Option<&crate::captcha::Handler>,
     ) -> Result<LoginStatus, String> {
-        let result = self.begin_native(account, password, captcha).await;
-        self.browser_handoff(result)
+        self.begin_native(account, password, captcha).await
     }
 
     async fn begin_native(
@@ -108,72 +93,65 @@ impl Manager {
         account: &str,
         password: &str,
         captcha: Option<&crate::captcha::Handler>,
-    ) -> Result<LoginStatus, LoginError> {
+    ) -> Result<LoginStatus, String> {
         self.pending = None;
-        let mut session = if let Some((_, session, _)) =
-            self.ready.as_ref().filter(|(user, _, time)| {
-                user == account && time.elapsed() < Duration::from_secs(8 * 3600)
-            }) {
-            session.clone()
-        } else {
-            Session {
-                id: challenge_id(),
-                client: Client::builder()
-                    .no_proxy()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .connect_timeout(Duration::from_secs(8))
-                    .timeout(Duration::from_secs(20))
-                    .user_agent(BILLING_USER_AGENT)
-                    .use_rustls_tls()
-                    .build()
-                    .map_err(|_| "无法准备校外连接")?,
-                cookies: CookieJar::default(),
+        if let Some((user, mut session, established)) =
+            self.ready.take_if(|(user, _, _)| user == account)
+        {
+            if established.elapsed() < SESSION_MAX_AGE
+                && verified_account(&mut session, account).await?
+            {
+                self.ready = Some((user, session, established));
+                return Ok(ready_status());
             }
+        }
+        let mut session = Session {
+            id: challenge_id(),
+            visitor: challenge_id(),
+            client: Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(8))
+                .timeout(Duration::from_secs(20))
+                .user_agent(BILLING_USER_AGENT)
+                .use_rustls_tls()
+                .build()
+                .map_err(|_| "无法准备校外连接")?,
+            cookies: CookieJar::default(),
         };
-        // Establish a fresh WebVPN visitor ticket before entering proxied CAS.
-        let entry = get(&mut session, Url::parse(ORIGIN).unwrap()).await?;
-        let (mut url, mut html) = if is_cas_login(&entry.0) {
-            entry
-        } else {
-            if verified_account(&mut session, account).await? {
-                return Ok(self.accept(account, session));
-            }
-            get(&mut session, login_url()).await?
-        };
+        // Mark the fresh WebVPN visitor as fingerprinted, then sign in on the
+        // CAS origin directly: the proxied CAS page is the one that asks for an
+        // image captcha and locks the account after failed attempts.
+        warm_visitor(&mut session).await?;
+        let (url, html) = get(&mut session, cas_login_url()).await?;
         if !is_cas_login(&url) {
             if verified_account(&mut session, account).await? {
                 return Ok(self.accept(account, session));
             }
             return Err("校外登录未进入学校统一认证页面".into());
         }
-        for _ in 0..3 {
-            let execution = execution(&html, "loginForm")?;
-            let mut fields = vec![
-                ("username", account.to_string()),
-                ("password", password.to_string()),
-                (
-                    "submit",
-                    input_value(&html, "submit").unwrap_or_else(|| "登录".into()),
-                ),
-                ("type", "username_password".into()),
-                ("execution", execution),
-                ("_eventId", "submit".into()),
-            ];
-            if let Some(spec) = cas_captcha(&html, &url)? {
-                fields.extend(answer_captcha(&mut session, &url, &spec, captcha).await?);
-            }
-            (url, html) = post(&mut session, url, &fields).await?;
-            if is_cas_login(&url)
-                && execution_form_present(&html, "loginForm")
-                && cas_captcha(&html, &url)?.is_some()
-            {
-                continue;
-            }
+        if execution_form_present(&html, "formToken") {
             return self
                 .finish_or_challenge(account, session, url, html, None)
                 .await;
         }
-        Err("验证码验证未通过，请重新登录".into())
+        let mut fields = vec![
+            ("username", account.to_string()),
+            ("password", password.to_string()),
+            (
+                "submit",
+                input_value(&html, "submit").unwrap_or_else(|| "登录".into()),
+            ),
+            ("type", "username_password".into()),
+            ("execution", execution(&html, "loginForm")?),
+            ("_eventId", "submit".into()),
+        ];
+        if let Some(spec) = cas_captcha(&html, &url)? {
+            fields.extend(answer_captcha(&mut session, &url, &spec, captcha).await?);
+        }
+        let (url, html) = post(&mut session, url, &fields).await?;
+        self.finish_or_challenge(account, session, url, html, None)
+            .await
     }
     pub(crate) async fn verify(
         &mut self,
@@ -182,8 +160,7 @@ impl Manager {
         resend: bool,
         captcha: Option<&crate::captcha::Handler>,
     ) -> Result<LoginStatus, String> {
-        let result = self.verify_native(id, token, resend, captcha).await;
-        self.browser_handoff(result)
+        self.verify_native(id, token, resend, captcha).await
     }
 
     async fn verify_native(
@@ -192,7 +169,7 @@ impl Manager {
         token: &str,
         resend: bool,
         captcha: Option<&crate::captcha::Handler>,
-    ) -> Result<LoginStatus, LoginError> {
+    ) -> Result<LoginStatus, String> {
         let pending = self
             .pending
             .as_mut()
@@ -249,29 +226,11 @@ impl Manager {
         .await
     }
 
-    fn browser_handoff(&mut self, result: Result<LoginStatus, LoginError>) -> Result<LoginStatus, String> {
-        match result {
-            Err(LoginError::BrowserRequired) => {
-                self.pending = None;
-                Ok(LoginStatus {
-                    stage: "browser_required",
-                    challenge_id: None,
-                    message: "请在学校 WebVPN 页面完成浏览器校验并继续计费。".into(),
-                })
-            }
-            Err(LoginError::Message(message)) => Err(message),
-            Ok(status) => Ok(status),
-        }
-    }
     fn accept(&mut self, account: &str, mut session: Session) -> LoginStatus {
         self.pending = None;
         session.id = challenge_id();
         self.ready = Some((account.into(), session, Instant::now()));
-        LoginStatus {
-            stage: "ready",
-            challenge_id: None,
-            message: "校外连接已就绪".into(),
-        }
+        ready_status()
     }
     async fn finish_or_challenge(
         &mut self,
@@ -280,8 +239,8 @@ impl Manager {
         url: Url,
         html: String,
         previous: Option<ChallengeProgress>,
-    ) -> Result<LoginStatus, LoginError> {
-        if is_cas_login(&url) && html.contains("formToken") {
+    ) -> Result<LoginStatus, String> {
+        if is_cas_login(&url) && execution_form_present(&html, "formToken") {
             let execution = execution(&html, "formToken")?;
             let captcha = cas_captcha(&html, &url)?;
             let progress = previous.unwrap_or_else(|| ChallengeProgress {
@@ -315,10 +274,21 @@ impl Manager {
                 message: message.into(),
             });
         }
+        if is_cas_login(&url) && execution_form_present(&html, "loginForm") {
+            return Err("统一认证登录未通过，请核对账号、密码或验证码后重试".into());
+        }
         if verified_account(&mut session, account).await? {
             return Ok(self.accept(account, session));
         }
         Err("WebVPN 登录未通过，请核对统一认证账号和密码".into())
+    }
+}
+
+fn ready_status() -> LoginStatus {
+    LoginStatus {
+        stage: "ready",
+        challenge_id: None,
+        message: "校外连接已就绪".into(),
     }
 }
 
@@ -346,8 +316,13 @@ fn cas_captcha(html: &str, page: &Url) -> Result<Option<CasCaptcha>, String> {
     // config.captcha.id is used to fetch the image; normal CAS submits only
     // captcha + execution with the credentials/SMS form.
     let id = input_value(&markup, "captchaId").filter(|id| valid_captcha_id(id));
+    let captcha_url = if page.host_str() == Some(CAS_HOST) {
+        page.join("/captcha").unwrap()
+    } else {
+        Url::parse(&format!("{ORIGIN}{CAS_PREFIX}/captcha")).unwrap()
+    };
     let mut url = if let Some(image_id) = configured_id.as_ref().or(id.as_ref()) {
-        let mut url = Url::parse(&format!("{ORIGIN}{CAS_PREFIX}/captcha")).unwrap();
+        let mut url = captcha_url.clone();
         url.query_pairs_mut().append_pair("captchaId", image_id);
         url
     } else {
@@ -358,20 +333,18 @@ fn cas_captcha(html: &str, page: &Url) -> Result<Option<CasCaptcha>, String> {
             .ok_or("统一认证页面缺少验证码图片")?;
         page.join(&source).map_err(|_| "验证码图片地址无效")?
     };
-    if url.scheme() != "https"
-        || url.port_or_known_default() != Some(443)
-        || !url.username().is_empty()
-        || url.password().is_some()
+    if !trusted_https(&url)
         || url.fragment().is_some()
-        || !matches!(url.host_str(), Some(HOST | "cas.bjut.edu.cn"))
+        || !matches!(url.host_str(), Some(HOST | CAS_HOST))
     {
         return Err("验证码图片地址不受信任".into());
     }
-    if url.path() == "/captcha" {
+    // The WebVPN proxy occasionally returns an unrewritten CAS image path.
+    if captcha_url.host_str() == Some(HOST) && url.path() == "/captcha" {
         let _ = url.set_host(Some(HOST));
-        url.set_path(&format!("{CAS_PREFIX}/captcha"));
+        url.set_path(captcha_url.path());
     }
-    if url.host_str() != Some(HOST) || url.path() != format!("{CAS_PREFIX}/captcha") {
+    if url.host_str() != captcha_url.host_str() || url.path() != captcha_url.path() {
         return Err("验证码图片路径不受支持".into());
     }
     Ok(Some(CasCaptcha { url, id }))
@@ -511,21 +484,27 @@ fn challenge_id() -> String {
     OsRng.fill_bytes(&mut bytes);
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
+fn cas_login_url() -> Url {
+    let mut url = Url::parse(&format!("https://{CAS_HOST}/login")).unwrap();
+    url.query_pairs_mut().append_pair("service", CAS_SERVICE);
+    url
+}
+#[cfg(test)]
 fn login_url() -> Url {
     let mut url = Url::parse(&format!("{ORIGIN}{CAS_PREFIX}/login")).unwrap();
-    url.query_pairs_mut()
-        .append_pair("service", &format!("{ORIGIN}/login?cas_login=true"));
+    url.query_pairs_mut().append_pair("service", CAS_SERVICE);
     url
 }
 fn is_cas_login(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.host_str() == Some(HOST)
-        && url.port_or_known_default() == Some(443)
-        && url.path() == format!("{CAS_PREFIX}/login")
+    trusted_https(url)
+        && url.fragment().is_none()
+        && match url.host_str() {
+            Some(HOST) => url.path() == format!("{CAS_PREFIX}/login"),
+            Some(CAS_HOST) => url.path() == "/login",
+            _ => false,
+        }
         && url.query_pairs().count() == 1
-        && url.query_pairs().any(|(key, value)| {
-            key == "service" && value == format!("{ORIGIN}/login?cas_login=true")
-        })
+        && url.query_pairs().any(|(key, value)| key == "service" && value == CAS_SERVICE)
 }
 fn trusted_https(url: &Url) -> bool {
     url.scheme() == "https"
@@ -534,21 +513,70 @@ fn trusted_https(url: &Url) -> bool {
         && url.password().is_none()
 }
 
-pub(crate) fn official_navigation(url: &Url) -> bool {
-    trusted_https(url) && matches!(url.host_str(), Some(HOST | "cas.bjut.edu.cn"))
+/// WebVPN asks visitors without a fingerprinted ticket for a FingerprintJS
+/// visitor id and then redirects to /set-fingerprint. The page only computes
+/// the id in JavaScript; the server accepts any opaque value, so the native
+/// flow completes the hop without a webview.
+fn complete_fingerprint(url: &mut Url, visitor: &str) {
+    if url.scheme() != "https" || url.host_str() != Some(HOST) || url.path() != "/fingerprint" {
+        return;
+    }
+    let carried: Vec<(String, String)> = url
+        .query_pairs()
+        .filter(|(key, _)| key != "fingerprint")
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    let mut step = Url::parse(&format!("{ORIGIN}/set-fingerprint")).unwrap();
+    {
+        let mut query = step.query_pairs_mut();
+        for (key, value) in carried {
+            query.append_pair(&key, &value);
+        }
+        query.append_pair("fingerprint", visitor);
+    }
+    *url = step;
 }
 
-fn validate(url: &Url) -> Result<(), LoginError> {
+/// Establish a fingerprinted WebVPN visitor ticket without following the
+/// redirect into the proxied CAS page.
+async fn warm_visitor(session: &mut Session) -> Result<(), String> {
+    let mut url = Url::parse(ORIGIN).unwrap();
+    url.set_path("/set-fingerprint");
+    url.query_pairs_mut().append_pair("fingerprint", &session.visitor);
+    let mut request = session
+        .client
+        .get(url.clone())
+        .header(ACCEPT, "text/html")
+        .header("Cache-Control", "no-cache");
+    if let Some(cookie) = session.cookies.header(&url) {
+        request = request.header(COOKIE, cookie);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|_| "校外服务连接失败，请稍后重试")?;
+    session.cookies.absorb(&url, response.headers());
+    if !response.status().is_success() && !response.status().is_redirection() {
+        return Err(format!("校外服务返回 HTTP {}", response.status().as_u16()));
+    }
+    Ok(())
+}
+
+fn validate(url: &Url) -> Result<(), String> {
+    if is_cas_login(url) {
+        return Ok(());
+    }
     if !trusted_https(url) || url.host_str() != Some(HOST) || url.fragment().is_some() {
         return Err("校外服务跳转地址不受信任".into());
     }
     let path = url.path();
     if path == "/fingerprint" {
-        return Err(LoginError::BrowserRequired);
+        return Err("校外校验步骤未完成，请重试".into());
     }
-    if is_cas_login(url)
-        || matches!(path, "/" | "/login" | "/token-login" | "/user/info")
-        || path == format!("{PORTAL_PREFIX}/login")
+    if matches!(
+        path,
+        "/" | "/login" | "/token-login" | "/user/info" | "/set-fingerprint"
+    ) || path == format!("{PORTAL_PREFIX}/login")
         || path == format!("{PORTAL_PREFIX}/wengine-vpn-token-login")
     {
         Ok(())
@@ -583,8 +611,9 @@ async fn body(response: Response) -> Result<String, String> {
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
-async fn get(session: &mut Session, mut url: Url) -> Result<(Url, String), LoginError> {
+async fn get(session: &mut Session, mut url: Url) -> Result<(Url, String), String> {
     for _ in 0..10 {
+        complete_fingerprint(&mut url, &session.visitor);
         validate(&url)?;
         let mut request = session
             .client
@@ -619,7 +648,7 @@ async fn post(
     session: &mut Session,
     url: Url,
     fields: &[(&str, String)],
-) -> Result<(Url, String), LoginError> {
+) -> Result<(Url, String), String> {
     validate(&url)?;
     if !is_cas_login(&url) {
         return Err("统一认证提交地址不受信任".into());
@@ -627,7 +656,7 @@ async fn post(
     let mut request = session
         .client
         .post(url.clone())
-        .header(reqwest::header::ORIGIN, ORIGIN)
+        .header(reqwest::header::ORIGIN, url.origin().ascii_serialization())
         .header(REFERER, url.as_str())
         .form(fields);
     if let Some(cookie) = session.cookies.header(&url) {
@@ -654,17 +683,29 @@ async fn post(
         .await;
     }
     if !response.status().is_success() {
-        return Err(format!("统一认证返回 HTTP {}", response.status().as_u16()).into());
+        let status = response.status();
+        if status.as_u16() == 423 {
+            return Err("学校统一认证暂时限制登录，请稍后重试".into());
+        }
+        let text = body(response).await?;
+        if is_cas_login(&url) {
+            if execution_form_present(&text, "formToken") {
+                return Err("短信验证码未通过，请重试".into());
+            }
+            if execution_form_present(&text, "loginForm") {
+                return Err("统一认证账号或密码不正确".into());
+            }
+        }
+        return Err(format!("统一认证返回 HTTP {}", status.as_u16()));
     }
     Ok((url, body(response).await?))
 }
-async fn verified_account(session: &mut Session, account: &str) -> Result<bool, LoginError> {
+async fn verified_account(session: &mut Session, account: &str) -> Result<bool, String> {
     let (url, text) = match get(session, Url::parse(&format!("{ORIGIN}/user/info")).unwrap()).await {
         Ok(page) => page,
-        Err(LoginError::BrowserRequired) => return Err(LoginError::BrowserRequired),
-        Err(LoginError::Message(_)) => return Ok(false),
+        Err(_) => return Ok(false),
     };
-    Ok(url.path() == "/user/info"
+    Ok(url.host_str() == Some(HOST) && url.path() == "/user/info"
         && serde_json::from_str::<serde_json::Value>(&text)
             .ok()
             .is_some_and(|value| value["username"].as_str() == Some(account)))
@@ -699,6 +740,44 @@ pub(super) fn canonical_url(mut url: Url) -> Url {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn direct_cas_login() -> Url {
+        let mut url = Url::parse("https://cas.bjut.edu.cn/login").unwrap();
+        url.query_pairs_mut().append_pair("service", CAS_SERVICE);
+        url
+    }
+
+    #[test]
+    fn school_cas_redirect_requires_the_registered_webvpn_service() {
+        let url = direct_cas_login();
+        assert!(validate(&url).is_ok());
+        for wrong in [
+            url.join("/login").unwrap(),
+            url.join("/logout?service=https://webvpn.bjut.edu.cn/").unwrap(),
+            url.join("?service=https://uc.bjut.edu.cn/").unwrap(),
+            url.join("#fragment").unwrap(),
+        ] {
+            assert!(validate(&wrong).is_err(), "{wrong}");
+        }
+        let mut duplicate = url;
+        duplicate.query_pairs_mut().append_pair("service", CAS_SERVICE);
+        assert!(validate(&duplicate).is_err());
+    }
+
+    #[test]
+    fn direct_cas_challenge_stays_on_its_login_origin() {
+        let page = direct_cas_login();
+        assert!(cas_captcha("<form id='loginForm'></form>", &page)
+            .unwrap()
+            .is_none());
+        let image = "<script>config.captcha = {type: 'image', id: 'fixture-id'}</script>";
+        let spec = cas_captcha(image, &page).unwrap().unwrap();
+        assert_eq!(spec.url.host_str(), Some(CAS_HOST));
+        assert_eq!(spec.url.path(), "/captcha");
+        let cross_origin = "<input name='captcha'><img src='https://webvpn.bjut.edu.cn/captcha'>";
+        assert!(cas_captcha(cross_origin, &page).is_err());
+    }
+
     #[test]
     fn dynamic_cas_image_uses_config_instead_of_javascript_template_as_url() {
         let html = r#"<form id="loginForm" method="post" action="">
@@ -797,25 +876,48 @@ mod tests {
     }
 
     #[test]
-    fn only_the_trusted_fingerprint_route_requests_a_browser() {
+    fn fingerprint_redirect_is_completed_without_a_browser() {
         let entry = Url::parse(ORIGIN).unwrap();
         assert!(validate(&entry.join("/login").unwrap()).is_ok());
-        assert!(matches!(
-            validate(&entry.join("/fingerprint").unwrap()),
-            Err(LoginError::BrowserRequired)
-        ));
+        assert!(validate(&entry.join("/set-fingerprint").unwrap()).is_ok());
+        assert!(validate(&entry.join("/fingerprint").unwrap()).is_err());
+        let mut step = entry.join("/fingerprint").unwrap();
+        complete_fingerprint(&mut step, "0123456789abcdef0123456789abcdef");
+        assert_eq!(step.path(), "/set-fingerprint");
+        assert_eq!(
+            step.query_pairs().collect::<Vec<_>>(),
+            vec![(
+                "fingerprint".into(),
+                "0123456789abcdef0123456789abcdef".into()
+            )]
+        );
+        assert!(validate(&step).is_ok());
+        let mut callback = entry
+            .join("/fingerprint?cas_login=true&ticket=ST-1-fixture")
+            .unwrap();
+        complete_fingerprint(&mut callback, "fixture-visitor");
+        assert!(callback
+            .query_pairs()
+            .any(|(key, value)| key == "ticket" && value == "ST-1-fixture"));
+        assert!(callback
+            .query_pairs()
+            .any(|(key, value)| key == "cas_login" && value == "true"));
+        assert_eq!(
+            callback
+                .query_pairs()
+                .filter(|(key, _)| key == "fingerprint")
+                .count(),
+            1
+        );
+        let mut foreign = Url::parse("https://example.test/fingerprint").unwrap();
+        complete_fingerprint(&mut foreign, "fixture-visitor");
+        assert_eq!(foreign.as_str(), "https://example.test/fingerprint");
         for url in [
             entry.join("/fingerprint/other").unwrap(),
-            Url::parse("https://example.test/fingerprint").unwrap(),
             Url::parse("http://webvpn.bjut.edu.cn/fingerprint").unwrap(),
         ] {
-            assert!(matches!(validate(&url), Err(LoginError::Message(_))));
+            assert!(validate(&url).is_err());
         }
-        let mut manager = Manager::default();
-        let result = manager.browser_handoff(Err(LoginError::BrowserRequired)).unwrap();
-        assert_eq!(result.stage, "browser_required");
-        assert!(result.challenge_id.is_none());
-        assert!(manager.session("fixture").is_err());
     }
     #[test]
     fn proxy_routes_preserve_billing_paths_and_do_not_accept_other_hosts() {
@@ -849,15 +951,17 @@ mod tests {
         manager.bind_credentials([1; 32]);
         let session = Session {
             id: "fixture".into(),
+            visitor: "fixture-visitor".into(),
             client: Client::new(),
             cookies: CookieJar::default(),
         };
         let html = "<form id='formToken' method='post' action=''><input name='execution' value='fixture-state'><input name='token'></form>";
         let result = manager
-            .finish_or_challenge("fixture", session.clone(), login_url(), html.into(), None)
+            .finish_or_challenge("fixture", session.clone(), direct_cas_login(), html.into(), None)
             .await
             .unwrap();
         assert_eq!(result.stage, "sms");
+        assert_eq!(manager.pending.as_ref().unwrap().action.host_str(), Some(CAS_HOST));
         let id = result.challenge_id.unwrap();
         // Every verification below must stop locally before any HTTP request.
         assert!(manager

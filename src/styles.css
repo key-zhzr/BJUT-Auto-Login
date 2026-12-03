@@ -131,6 +131,10 @@ body.is-android {
   animation: spin 0.8s linear infinite;
 }
 
+#app-loading-mask:not(.is-visible) .app-loading-spinner {
+  animation: none;
+}
+
 .app-container {
   display: flex;
   width: 100%;

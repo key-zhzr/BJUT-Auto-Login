@@ -7476,80 +7476,6 @@ async fn cancel_billing_webvpn(
     Ok(())
 }
 
-#[tauri::command]
-async fn open_official_billing_webvpn(
-    app: tauri::AppHandle,
-    external: bool,
-) -> Result<&'static str, String> {
-    use tauri_plugin_opener::OpenerExt;
-
-    if !external && show_official_billing_webvpn(&app).is_ok() {
-        return Ok("embedded");
-    }
-    app.opener()
-        .open_url(billing::webvpn::ORIGIN, None::<&str>)
-        .map_err(|_| "无法打开学校 WebVPN，请检查系统浏览器设置".to_string())?;
-    Ok("external")
-}
-
-#[cfg(desktop)]
-fn show_official_billing_webvpn(app: &tauri::AppHandle) -> Result<(), String> {
-    use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
-
-    const LABEL: &str = "official-billing-webvpn";
-    if let Some(window) = app.get_webview_window(LABEL) {
-        return window.set_focus().map_err(|error| error.to_string());
-    }
-    let entry = reqwest::Url::parse(billing::webvpn::ORIGIN).expect("valid WebVPN origin");
-    // This label has no capabilities. Only the main App window is allowed to
-    // use campus credentials and the IPC commands.
-    let owner = app.clone();
-    let builder = WebviewWindowBuilder::new(app, LABEL, tauri::WebviewUrl::External(entry))
-        .title("校外访问 · 学校 WebVPN")
-        .inner_size(900.0, 680.0)
-        .incognito(true)
-        .devtools(false)
-        .on_navigation(billing::webvpn::official_navigation)
-        .on_new_window(move |url, _| {
-            if billing::webvpn::official_navigation(&url) {
-                let owner = owner.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Some(window) = owner.get_webview_window(LABEL) {
-                        let _ = window.navigate(url);
-                    }
-                });
-            }
-            NewWindowResponse::Deny
-        })
-        .on_download(|_, _| false);
-    #[cfg(target_os = "windows")]
-    let builder = builder.data_directory(
-        app.path().app_cache_dir().map_err(|error| error.to_string())?.join(LABEL),
-    );
-    builder.build().map(|_| ()).map_err(|error| error.to_string())
-}
-
-#[cfg(target_os = "android")]
-fn show_official_billing_webvpn(_app: &tauri::AppHandle) -> Result<(), String> {
-    use jni::objects::{JObject, JValue};
-
-    let context = tauri::tao::platform::android::prelude::main_android_context()
-        .ok_or("Android activity is unavailable")?;
-    let vm = unsafe { jni::JavaVM::from_raw(context.java_vm.cast()) }.map_err(|error| error.to_string())?;
-    let mut env = vm.attach_current_thread_as_daemon().map_err(|error| error.to_string())?;
-    let activity = unsafe { JObject::from_raw(context.context_jobject.cast()) };
-    let class = tauri::wry::prelude::find_class(&mut env, &activity, "cn.edu.bjut.al.OfficialBillingActivity".into())
-        .map_err(|error| error.to_string())?;
-    let opened = env.call_static_method(class, "open", "(Landroid/content/Context;)Z", &[JValue::Object(&activity)])
-        .and_then(|value| value.z()).map_err(|error| error.to_string())?;
-    opened.then_some(()).ok_or_else(|| "隔离认证页面不可用".into())
-}
-
-#[cfg(target_os = "ios")]
-fn show_official_billing_webvpn(_app: &tauri::AppHandle) -> Result<(), String> {
-    Err("隔离认证页面不可用".into())
-}
-
 async fn resolve_billing_access(
     app: &tauri::AppHandle,
     state: &AppState,
@@ -8797,7 +8723,6 @@ pub fn run() {
             answer_image_captcha,
             verify_billing_webvpn,
             cancel_billing_webvpn,
-            open_official_billing_webvpn,
             billing_commands::query_billing_records,
             billing_commands::perform_billing_action,
             campus_commands::prepare_network_recharge,

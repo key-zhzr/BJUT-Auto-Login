@@ -129,20 +129,23 @@ test('app update checks detect a newer build of the installed version', async ({
   expect(releaseReads).toBe(1);
 });
 
-test('WebVPN browser verification can continue in the official page and be cancelled', async ({page}) => {
-  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=macos&no-router&webvpn-browser');
+test('WebVPN login stays in the App and completes the SMS challenge', async ({page}) => {
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=macos&no-router');
   await page.getByRole('button', {name:'隐藏验收面板', exact:true}).click();
   await page.locator('#btn-open-billing').click();
   await page.locator('#btn-billing-webvpn').click();
   const vpn = page.locator('#billing-webvpn-modal');
+  await expect(vpn.getByRole('button', {name:'在浏览器打开', exact:true})).toHaveCount(0);
   await vpn.getByRole('button', {name:'继续', exact:true}).click();
-  await expect(vpn.getByRole('status')).toContainText('学校 WebVPN 窗口');
-  await expect(vpn.locator('.webvpn-sms')).toBeHidden();
-  await vpn.getByRole('button', {name:'在浏览器打开', exact:true}).click();
-  await expect(vpn.getByRole('status')).toContainText('系统浏览器');
-  await vpn.getByRole('button', {name:'取消', exact:true}).click();
+  const captcha = page.locator('.image-captcha-overlay');
+  await expect(captcha).toBeVisible();
+  await captcha.locator('input[name=captcha]').fill('1234');
+  await captcha.getByRole('button', {name:'继续', exact:true}).click();
+  await expect(vpn.locator('.webvpn-sms')).toBeVisible();
+  await vpn.locator('#webvpn-code').fill('123456');
+  await vpn.getByRole('button', {name:'验证并继续', exact:true}).click();
   await expect(vpn).toHaveCount(0);
-  await expect(page.locator('#btn-billing-direct')).toBeHidden();
+  await expect(page.locator('#btn-billing-direct')).toBeVisible();
 });
 
 test('layout motion in all themes',async({page})=>{
@@ -3585,4 +3588,688 @@ test('basic theme applies FlClash modal visuals, grouped inset forms, asymmetric
     grabber.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y + 165}));
   });
   await expect(page.locator('#add-modal')).toBeHidden();
+});
+
+test('android liquid dock preserves full SVG refraction optics during tap flight and switches pages without --leave-* custom property inheritance', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android&no-router');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/);
+  await page.waitForTimeout(300);
+
+  const tapFlightSample = await page.evaluate(async () => {
+    const nav = document.getElementById('nav')!;
+    const surface = nav.querySelector<HTMLElement>('.nav-liquid-bar-surface')!;
+    const droplet = nav.querySelector<HTMLElement>('.nav-liquid-droplet')!;
+    const settingsBtn = nav.querySelector<HTMLElement>('.nav-item[data-target="settings"]')!;
+    const dashPage = document.getElementById('dashboard')!;
+    const rect = settingsBtn.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+
+    let sawFastFlight = false;
+    let barFilterMissingGlass = false;
+    let dropletFilterMissingLens = false;
+    let sawLeaveCustomVar = false;
+    let sawDropletActive = false;
+
+    const sample = () => {
+      if (nav.classList.contains('is-fast-flight')) sawFastFlight = true;
+      if (dashPage.style.getPropertyValue('--leave-top') || dashPage.style.getPropertyValue('--leave-left')) {
+        sawLeaveCustomVar = true;
+      }
+      if (nav.classList.contains('is-droplet-active')) {
+        sawDropletActive = true;
+        if (!getComputedStyle(surface).backdropFilter.includes('#dock-main-glass')) {
+          barFilterMissingGlass = true;
+        }
+        if (!getComputedStyle(droplet).backdropFilter.includes('#dock-main-lens')) {
+          dropletFilterMissingLens = true;
+        }
+      }
+    };
+
+    settingsBtn.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, cancelable: true, isPrimary: true, button: 0, pointerId: 1, pointerType: 'touch', clientX: cx, clientY: cy,
+    }));
+    await new Promise(r => setTimeout(r, 40));
+    window.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true, cancelable: true, isPrimary: true, button: 0, pointerId: 1, pointerType: 'touch', clientX: cx, clientY: cy,
+    }));
+
+    const endAt = performance.now() + 520;
+    await new Promise<void>(resolve => {
+      const tick = () => {
+        sample();
+        if (performance.now() < endAt) {
+          requestAnimationFrame(tick);
+        } else {
+          resolve();
+        }
+      };
+      requestAnimationFrame(tick);
+    });
+
+    return {
+      sawFastFlight,
+      barFilterMissingGlass,
+      dropletFilterMissingLens,
+      sawLeaveCustomVar,
+      sawDropletActive,
+      settingsActive: document.getElementById('settings')!.classList.contains('active'),
+    };
+  });
+
+  expect(tapFlightSample).toEqual({
+    sawFastFlight: false,
+    barFilterMissingGlass: false,
+    dropletFilterMissingLens: false,
+    sawLeaveCustomVar: false,
+    sawDropletActive: true,
+    settingsActive: true,
+  });
+
+  await expect.poll(
+    () =>
+      page.evaluate(() => {
+        const dash = document.getElementById('dashboard')!;
+        const nav = document.getElementById('nav')!;
+        return {
+          dropletActive: nav.classList.contains('is-droplet-active'),
+          dashHasLeaveLeft: dash.classList.contains('page-slide-leave-left'),
+          dashHasLeaveRight: dash.classList.contains('page-slide-leave-right'),
+          dashInlineTop: dash.style.top,
+        };
+      }),
+    { timeout: 1500 },
+  ).toEqual({
+    dropletActive: false,
+    dashHasLeaveLeft: false,
+    dashHasLeaveRight: false,
+    dashInlineTop: '',
+  });
+});
+
+test('android overlay slide pre-stages on pointerdown, commits with zero jump across scroll states, and cancels cleanly', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android&no-router');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/);
+
+  // Allow idle page prewarm (including logs) to finish before testing pre-stage overlay paths.
+  await expect.poll(
+    () => page.evaluate(() => document.getElementById('logs')?.classList.contains('page-prewarm') === false),
+    {timeout: 5000},
+  ).toBe(true);
+  await page.waitForTimeout(450);
+
+  const tapTabWithProbe = async (target: string, options: {holdMs?: number; measureTarget?: string; earlyTouch?: boolean} = {}) => {
+    const holdMs = options.holdMs ?? 65;
+    const rect = await page.locator(`#nav .nav-item[data-target="${target}"]`).boundingBox();
+    expect(rect).toBeTruthy();
+    const cx = rect!.x + rect!.width / 2;
+    const cy = rect!.y + rect!.height / 2;
+
+    const downSnap = await page.evaluate(({targetId, x, y}) => {
+      const btn = document.querySelector<HTMLElement>(`#nav .nav-item[data-target="${targetId}"]`)!;
+      btn.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, isPrimary: true, button: 0, pointerId: 11, pointerType: 'touch', clientX: x, clientY: y,
+      }));
+      const targetEl = document.getElementById(targetId)!;
+      const cs = getComputedStyle(targetEl);
+      return {
+        staged: targetEl.classList.contains('page-nav-stage'),
+        stageOpacity: Number.parseFloat(cs.opacity),
+        stageOverflow: cs.overflow,
+        stageZ: cs.zIndex,
+      };
+    }, {targetId: target, x: cx, y: cy});
+
+    await page.waitForTimeout(holdMs);
+
+    const upSnap = await page.evaluate(async ({targetId, measureTarget, earlyTouch, x, y}) => {
+      const nav = document.getElementById('nav')!;
+      const main = document.getElementById('main-content')!;
+      const prevEl = document.querySelector<HTMLElement>('.page.active')!;
+      const targetEl = document.getElementById(targetId)!;
+      const surface = nav.querySelector<HTMLElement>('.nav-liquid-bar-surface')!;
+      const droplet = nav.querySelector<HTMLElement>('.nav-liquid-droplet')!;
+      const pill = nav.querySelector<HTMLElement>('.nav-liquid-pill')!;
+      const targetItem = nav.querySelector<HTMLElement>(`.nav-item[data-target="${targetId}"]`)!;
+      const targetBoxLeft = targetItem.getBoundingClientRect().left - nav.querySelector('.nav-items')!.getBoundingClientRect().left;
+      const targetBoxW = targetItem.getBoundingClientRect().width;
+      const navDir = targetBoxLeft >= (pill.getBoundingClientRect().left - nav.querySelector('.nav-items')!.getBoundingClientRect().left) ? 1 : -1;
+
+      window.dispatchEvent(new PointerEvent('pointerup', {
+        bubbles: true, cancelable: true, isPrimary: true, button: 0, pointerId: 11, pointerType: 'touch', clientX: x, clientY: y,
+      }));
+
+      const upImmediate = {
+        isOverlaySlide: main.classList.contains('is-overlay-slide'),
+        isPageSliding: main.classList.contains('is-page-sliding'),
+        hasPrep: main.classList.contains('is-page-slide-prep'),
+        enteringHasOverlay: targetEl.classList.contains('page-slide-overlay'),
+        enteringStillStaged: targetEl.classList.contains('page-nav-stage'),
+        enteringActive: targetEl.classList.contains('active'),
+        leavingInFlow: prevEl.classList.contains('page-slide-leave-in-flow'),
+        enteringOverflow: getComputedStyle(targetEl).overflow,
+        logsFillRect: targetId === 'logs'
+          ? {
+              w: Math.round(targetEl.getBoundingClientRect().width),
+              h: Math.round(targetEl.getBoundingClientRect().height),
+            }
+          : null,
+      };
+
+      const mEl = document.getElementById(measureTarget || targetId)!;
+      const headerEl = mEl.querySelector<HTMLElement>(':scope > .page-header');
+      const cardEl = mEl.querySelector<HTMLElement>('.glass-card, .settings-group, .account-item');
+      const preHeaderTop = headerEl ? headerEl.getBoundingClientRect().top : null;
+      const preCardTop = cardEl ? cardEl.getBoundingClientRect().top : null;
+
+      if (earlyTouch) {
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        main.dispatchEvent(new TouchEvent('touchstart', {bubbles: true, cancelable: true}));
+        const afterTouch = {
+          isOverlaySlide: main.classList.contains('is-overlay-slide'),
+          isPageSliding: main.classList.contains('is-page-sliding'),
+          enteringHasOverlay: targetEl.classList.contains('page-slide-overlay'),
+          leavingInFlow: prevEl.classList.contains('page-slide-leave-in-flow'),
+        };
+        return {upImmediate, afterTouch, earlyPillFlash: 0, barOk: true, lensOk: true, maxOvershootPx: 0, settleMs: 0, headerDriftPx: 0, cardDriftPx: 0};
+      }
+
+      const start = performance.now();
+      let earlyPillFlash = 0;
+      let barOk = true;
+      let lensOk = true;
+      let maxOvershootPx = 0;
+      let settleMs = 0;
+      const pillW = pill.getBoundingClientRect().width;
+
+      await new Promise<void>(resolve => {
+        const tick = () => {
+          const active = nav.classList.contains('is-droplet-active');
+          if (active) {
+            if (!getComputedStyle(surface).backdropFilter.includes('#dock-main-glass')) barOk = false;
+            if (!getComputedStyle(droplet).backdropFilter.includes('#dock-main-lens')) lensOk = false;
+            const dRect = droplet.getBoundingClientRect();
+            const dOp = Number.parseFloat(getComputedStyle(droplet).opacity);
+            const pVis = getComputedStyle(pill).visibility;
+            if (dRect.width > pillW + 6 && (dOp < 0.99 || pVis === 'visible')) earlyPillFlash++;
+            const dCenter = dRect.left + dRect.width / 2 - nav.querySelector('.nav-items')!.getBoundingClientRect().left;
+            const past = (dCenter - (targetBoxLeft + targetBoxW / 2)) * navDir;
+            if (past > maxOvershootPx) maxOvershootPx = past;
+          } else if (!settleMs && performance.now() - start > 60) {
+            settleMs = performance.now() - start;
+          }
+          if (main.classList.contains('is-overlay-slide') || main.classList.contains('is-page-sliding') || active) {
+            if (performance.now() - start < 1400) {
+              requestAnimationFrame(tick);
+              return;
+            }
+          }
+          resolve();
+        };
+        requestAnimationFrame(tick);
+      });
+
+      const postHeaderTop = headerEl ? headerEl.getBoundingClientRect().top : null;
+      const postCardTop = cardEl ? cardEl.getBoundingClientRect().top : null;
+      return {
+        upImmediate,
+        afterTouch: null,
+        earlyPillFlash,
+        barOk,
+        lensOk,
+        maxOvershootPx: +maxOvershootPx.toFixed(2),
+        settleMs: Math.round(settleMs || performance.now() - start),
+        headerDriftPx: preHeaderTop !== null && postHeaderTop !== null ? +Math.abs(postHeaderTop - preHeaderTop).toFixed(2) : 0,
+        cardDriftPx: preCardTop !== null && postCardTop !== null ? +Math.abs(postCardTop - preCardTop).toFixed(2) : 0,
+      };
+    }, {targetId: target, measureTarget: options.measureTarget, earlyTouch: Boolean(options.earlyTouch), x: cx, y: cy});
+
+    return {downSnap, upSnap};
+  };
+
+  // 1. 0 -> 0 (dashboard -> settings) with curve, overshoot, optics, and zero shadow clipping
+  const r00 = await tapTabWithProbe('settings');
+  expect(r00.downSnap.staged).toBe(true);
+  expect(r00.downSnap.stageOpacity).toBeGreaterThan(0);
+  expect(r00.downSnap.stageOpacity).toBeLessThanOrEqual(0.01);
+  expect(r00.downSnap.stageOverflow).toBe('visible');
+  expect(r00.upSnap.upImmediate).toMatchObject({
+    isOverlaySlide: true,
+    isPageSliding: true,
+    hasPrep: false,
+    enteringHasOverlay: true,
+    enteringStillStaged: false,
+    enteringActive: true,
+    leavingInFlow: true,
+    enteringOverflow: 'visible',
+  });
+  expect(r00.upSnap.earlyPillFlash).toBe(0);
+  expect(r00.upSnap.barOk).toBe(true);
+  expect(r00.upSnap.lensOk).toBe(true);
+  expect(r00.upSnap.maxOvershootPx).toBeGreaterThanOrEqual(0);
+  expect(r00.upSnap.maxOvershootPx).toBeLessThan(12);
+  expect(r00.upSnap.settleMs).toBeLessThan(500);
+  expect(r00.upSnap.headerDriftPx).toBeLessThan(1);
+  expect(r00.upSnap.cardDriftPx).toBeLessThan(1);
+
+  // 2. scrolled -> 0 -> scrolled (dashboard scrolled -> accounts -> dashboard scrolled)
+  await tapTabWithProbe('dashboard');
+  await page.evaluate(() => {
+    const main = document.getElementById('main-content')!;
+    main.scrollTop = Math.min(220, Math.max(0, main.scrollHeight - main.clientHeight));
+    main.dispatchEvent(new Event('scroll'));
+  });
+  const dashScrollSaved = await page.evaluate(() => document.getElementById('main-content')!.scrollTop);
+  expect(dashScrollSaved).toBeGreaterThan(20);
+
+  const rScrolledTo0 = await tapTabWithProbe('accounts');
+  expect(rScrolledTo0.upSnap.upImmediate.isOverlaySlide).toBe(true);
+  expect(rScrolledTo0.upSnap.headerDriftPx).toBeLessThan(1);
+  expect(rScrolledTo0.upSnap.cardDriftPx).toBeLessThan(1);
+
+  const r0ToScrolled = await tapTabWithProbe('dashboard');
+  expect(r0ToScrolled.upSnap.upImmediate.isOverlaySlide).toBe(true);
+  expect(r0ToScrolled.upSnap.headerDriftPx).toBeLessThan(1);
+  expect(r0ToScrolled.upSnap.cardDriftPx).toBeLessThan(1);
+  expect(await page.evaluate((saved) => Math.abs(document.getElementById('main-content')!.scrollTop - saved) < 2, dashScrollSaved)).toBeTruthy();
+
+  // 3. scrolled dashboard -> logs -> scrolled dashboard
+  const rDashToLogs = await tapTabWithProbe('logs');
+  expect(rDashToLogs.downSnap.staged).toBe(true);
+  expect(rDashToLogs.upSnap.upImmediate.isOverlaySlide).toBe(true);
+  expect(rDashToLogs.upSnap.upImmediate.logsFillRect).toEqual({w: 390, h: 844});
+  expect(rDashToLogs.upSnap.maxOvershootPx).toBeGreaterThan(1.0);
+  expect(rDashToLogs.upSnap.maxOvershootPx).toBeLessThan(12);
+
+  const rLogsToDash = await tapTabWithProbe('dashboard');
+  expect(rLogsToDash.downSnap.staged).toBe(true);
+  expect(rLogsToDash.upSnap.upImmediate.isOverlaySlide).toBe(true);
+  expect(rLogsToDash.upSnap.headerDriftPx).toBeLessThan(1);
+  expect(rLogsToDash.upSnap.cardDriftPx).toBeLessThan(1);
+  expect(await page.evaluate((saved) => Math.abs(document.getElementById('main-content')!.scrollTop - saved) < 2, dashScrollSaved)).toBeTruthy();
+
+  // 4. Early scroll interrupt commits overlay immediately
+  const rEarlyScroll = await tapTabWithProbe('settings', {earlyTouch: true});
+  expect(rEarlyScroll.upSnap.afterTouch).toEqual({
+    isOverlaySlide: false,
+    isPageSliding: false,
+    enteringHasOverlay: false,
+    leavingInFlow: false,
+  });
+
+  // 5. Stage cancellation on drag-away, vertical cancel, and resize
+  const accBox = (await page.locator('#nav .nav-item[data-target="accounts"]').boundingBox())!;
+  const diagBox = (await page.locator('#nav .nav-item[data-target="diagnostics"]').boundingBox())!;
+  const ax = accBox.x + accBox.width / 2;
+  const ay = accBox.y + accBox.height / 2;
+  const dx = diagBox.x + diagBox.width / 2;
+
+  // Drag away onto diagnostics
+  await page.evaluate(({ax, ay, dx}) => {
+    const acc = document.querySelector<HTMLElement>('#nav .nav-item[data-target="accounts"]')!;
+    acc.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, cancelable: true, isPrimary: true, button: 0, pointerId: 21, pointerType: 'touch', clientX: ax, clientY: ay}));
+    if (!document.getElementById('accounts')!.classList.contains('page-nav-stage')) throw new Error('expected accounts staged');
+    window.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, cancelable: true, isPrimary: true, button: 0, pointerId: 21, pointerType: 'touch', clientX: dx, clientY: ay}));
+    if (document.querySelectorAll('.page-nav-stage').length !== 0) throw new Error('expected drag-away to clear stage');
+    window.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, cancelable: true, isPrimary: true, button: 0, pointerId: 21, pointerType: 'touch', clientX: dx, clientY: ay}));
+  }, {ax, ay, dx});
+  await expect(page.locator('#diagnostics.active')).toBeVisible();
+  await expect(page.locator('#nav')).not.toHaveClass(/is-droplet-active/, {timeout: 1200});
+
+  // Vertical cancel
+  await page.evaluate(({ax, ay}) => {
+    const acc = document.querySelector<HTMLElement>('#nav .nav-item[data-target="accounts"]')!;
+    acc.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, cancelable: true, isPrimary: true, button: 0, pointerId: 22, pointerType: 'touch', clientX: ax, clientY: ay}));
+    if (!document.getElementById('accounts')!.classList.contains('page-nav-stage')) throw new Error('expected accounts staged');
+    window.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, cancelable: true, isPrimary: true, button: 0, pointerId: 22, pointerType: 'touch', clientX: ax, clientY: ay + 48}));
+    if (document.querySelectorAll('.page-nav-stage').length !== 0) throw new Error('expected vertical cancel to clear stage');
+  }, {ax, ay});
+
+  // Viewport resize cancel
+  await page.evaluate(({ax, ay}) => {
+    const acc = document.querySelector<HTMLElement>('#nav .nav-item[data-target="accounts"]')!;
+    acc.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, cancelable: true, isPrimary: true, button: 0, pointerId: 23, pointerType: 'touch', clientX: ax, clientY: ay}));
+    if (!document.getElementById('accounts')!.classList.contains('page-nav-stage')) throw new Error('expected accounts staged');
+  }, {ax, ay});
+  await page.setViewportSize({width: 820, height: 640});
+  await expect.poll(() => page.evaluate(() => document.querySelectorAll('.page-nav-stage').length)).toBe(0);
+  await page.setViewportSize({width: 390, height: 844});
+  await expect.poll(() => page.evaluate(() => document.querySelectorAll('.page-nav-stage').length)).toBe(0);
+});
+
+test('logs overflow menu chevron alignment during morph, android touch scroll isolation, and back key dismissal', async ({page}) => {
+  await page.setViewportSize({width: 1120, height: 760});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+
+  await page.locator('#nav .nav-item[data-target="logs"]').first().click();
+  await expect(page.locator('#logs.active')).toBeVisible();
+  await page.waitForTimeout(320);
+
+  // 1. Desktop Basic theme: chevron right gap inside #logs-overflow-menu stays aligned during morph & settle
+  const desktopMorphAlignment = await page.evaluate(async () => {
+    const trigger = document.getElementById('btn-logs-more')!;
+    const menu = document.getElementById('logs-overflow-menu')!;
+    const inner = menu.querySelector<HTMLElement>('.header-overflow-menu-content')!;
+    const chevron = menu.querySelector<HTMLElement>('#btn-log-submenu-level .header-overflow-chevron')!;
+
+    trigger.click();
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const earlyInnerWidth = inner.getBoundingClientRect().width;
+    const earlyInnerRightGap = inner.getBoundingClientRect().right - chevron.getBoundingClientRect().right;
+
+    // Sample while menu has reached ~full width (>= 200px) but BEFORE the 450ms morph finishes
+    let midMorphMenuRightGap = -1;
+    let sawMidMorph = false;
+    const midDeadline = performance.now() + 700;
+    while (menu.classList.contains('is-morphing') && performance.now() < midDeadline) {
+      const mRect = menu.getBoundingClientRect();
+      if (mRect.width >= 200) {
+        sawMidMorph = true;
+        midMorphMenuRightGap = mRect.right - chevron.getBoundingClientRect().right;
+        break;
+      }
+      await new Promise(requestAnimationFrame);
+    }
+
+    const settleDeadline = performance.now() + 700;
+    while (menu.classList.contains('is-morphing') && performance.now() < settleDeadline) {
+      await new Promise(requestAnimationFrame);
+    }
+    const menuRectSettled = menu.getBoundingClientRect();
+    const innerRectSettled = inner.getBoundingClientRect();
+    const chevRectSettled = chevron.getBoundingClientRect();
+    const settledRightGap = menuRectSettled.right - chevRectSettled.right;
+    const settledInnerRightGap = innerRectSettled.right - chevRectSettled.right;
+
+    return {
+      sawMidMorph,
+      earlyInnerWidthDiff: +Math.abs(earlyInnerWidth - innerRectSettled.width).toFixed(2),
+      earlyInnerGapDiff: +Math.abs(earlyInnerRightGap - settledInnerRightGap).toFixed(2),
+      morphRightGap: +midMorphMenuRightGap.toFixed(2),
+      settledRightGap: +settledRightGap.toFixed(2),
+      gapDiff: +Math.abs(midMorphMenuRightGap - settledRightGap).toFixed(2),
+    };
+  });
+  expect(desktopMorphAlignment.sawMidMorph).toBe(true);
+  expect(desktopMorphAlignment.earlyInnerWidthDiff).toBeLessThanOrEqual(1);
+  expect(desktopMorphAlignment.earlyInnerGapDiff).toBeLessThanOrEqual(1);
+  expect(desktopMorphAlignment.gapDiff).toBeLessThanOrEqual(2);
+  expect(desktopMorphAlignment.morphRightGap).toBeGreaterThanOrEqual(12);
+
+  // Close menu cleanly before switching to Android mobile verification
+  await page.mouse.click(40, 200);
+  await expect(page.locator('#logs-overflow-menu')).toBeHidden();
+
+  // 2. Android mobile: touch drags on menu/subcard do not scroll .logs-container/#main-content; Back dismisses cleanly
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android&no-router');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+
+  await page.locator('#nav .nav-item[data-target="settings"]').first().click();
+  await expect(page.locator('#settings.active')).toBeVisible();
+  await page.waitForTimeout(320);
+  await page.locator('#settings-home [data-settings-target="appearance"]').click();
+  await page.waitForTimeout(260);
+
+  // Back closes open CustomSelect dropdown before leaving subpage
+  const selectResult = await page.evaluate(async () => {
+    const select = document.getElementById('setting-theme')!;
+    const trigger = select.querySelector<HTMLElement>('.custom-select-trigger')!;
+    trigger.click();
+    await new Promise(requestAnimationFrame);
+    const openBeforeBack = select.classList.contains('open');
+    const handled = window.__handleAndroidBack?.();
+    await new Promise(requestAnimationFrame);
+    const openAfterBack = select.classList.contains('open');
+    return {openBeforeBack, handled, openAfterBack};
+  });
+  expect(selectResult).toEqual({openBeforeBack: true, handled: true, openAfterBack: false});
+  await expect(page.locator('#settings.active')).toBeVisible();
+
+  await page.locator('#nav .nav-item[data-target="logs"]').first().click();
+  await expect(page.locator('#logs.active')).toBeVisible();
+  await page.waitForTimeout(350);
+
+  // Expand search bar first to test search Back dismissal order after menus close
+  await page.locator('#btn-toggle-log-search').click();
+  await expect(page.locator('#logs .logs-header')).toHaveClass(/is-search-expanded/);
+
+  // Open 3-dot overflow menu, wait settle, drag vertically inside menu, verify logs container scrollTop stays unchanged
+  await page.locator('#btn-logs-more').click();
+  await expect(page.locator('#logs-overflow-menu')).toHaveClass(/is-open/);
+  await page.waitForTimeout(500);
+
+  const menuTouchIsolation = await page.evaluate(async () => {
+    const main = document.getElementById('main-content')!;
+    const logsContainer = document.querySelector<HTMLElement>('#logs .logs-container')!;
+    const menu = document.getElementById('logs-overflow-menu')!;
+    const maxLogs = Math.max(0, logsContainer.scrollHeight - logsContainer.clientHeight);
+    if (maxLogs > 20) {
+      logsContainer.scrollTop = Math.round(maxLogs / 2);
+      await new Promise(requestAnimationFrame);
+    }
+    const beforeLogsScroll = logsContainer.scrollTop;
+    const beforeMainScroll = main.scrollTop;
+
+    const r = menu.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const sy = r.top + r.height / 2;
+    let elasticTransformDuringDrag = '';
+    if (typeof Touch === 'function' && typeof TouchEvent === 'function') {
+      const sendTouch = (type: string, y: number) => {
+        const t = new Touch({identifier: 11, target: menu, clientX: cx, clientY: y, pageX: cx, pageY: y});
+        menu.dispatchEvent(new TouchEvent(type, {
+          cancelable: type !== 'touchend',
+          bubbles: true,
+          touches: type === 'touchend' ? [] : [t],
+          targetTouches: type === 'touchend' ? [] : [t],
+          changedTouches: [t],
+        }));
+      };
+      sendTouch('touchstart', sy);
+      sendTouch('touchmove', sy - 12);
+      sendTouch('touchmove', sy - 64);
+      await new Promise(requestAnimationFrame);
+      elasticTransformDuringDrag = menu.style.transform;
+      sendTouch('touchend', sy - 64);
+      await new Promise(r2 => setTimeout(r2, 320));
+    }
+
+    return {
+      stillOpen: menu.classList.contains('is-open'),
+      beforeLogsScroll,
+      afterLogsScroll: logsContainer.scrollTop,
+      beforeMainScroll,
+      afterMainScroll: main.scrollTop,
+      elasticTransformDuringDrag,
+    };
+  });
+  expect(menuTouchIsolation.stillOpen).toBe(true);
+  expect(Math.abs(menuTouchIsolation.afterLogsScroll - menuTouchIsolation.beforeLogsScroll)).toBeLessThanOrEqual(1);
+  expect(Math.abs(menuTouchIsolation.afterMainScroll - menuTouchIsolation.beforeMainScroll)).toBeLessThanOrEqual(1);
+  expect(menuTouchIsolation.elasticTransformDuringDrag).toContain('translate3d(');
+
+  // Open subcard -> Back folds subcard first -> next Back closes parent menu -> next Back collapses search bar
+  await page.locator('#btn-log-submenu-level').click();
+  await expect(page.locator('#log-submenu-level')).toHaveClass(/is-open/);
+  await page.waitForTimeout(480);
+
+  const backStep1 = await page.evaluate(() => window.__handleAndroidBack?.());
+  expect(backStep1).toBe(true);
+  await page.waitForTimeout(420);
+  await expect(page.locator('#log-submenu-level')).not.toHaveClass(/is-open/);
+  await expect(page.locator('#logs-overflow-menu')).toHaveClass(/is-open/);
+
+  const backStep2 = await page.evaluate(() => window.__handleAndroidBack?.());
+  expect(backStep2).toBe(true);
+  await expect(page.locator('#logs-overflow-menu')).toBeHidden();
+  await expect(page.locator('#logs .logs-header')).toHaveClass(/is-search-expanded/);
+
+  const backStep3 = await page.evaluate(() => window.__handleAndroidBack?.());
+  expect(backStep3).toBe(true);
+  await expect(page.locator('#logs .logs-header')).not.toHaveClass(/is-search-expanded/);
+  await expect(page.locator('#logs.active')).toBeVisible();
+});
+
+test('android mid-page overscroll stays smooth without twitching and basic alert/sheet modals animate cleanly on open, drag, and close', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android&no-router');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+
+  // 1. Mid-page-to-edge continuous drag on #main-content (#diagnostics)
+  await page.locator('#nav .nav-item[data-target="diagnostics"]').first().click();
+  await expect(page.locator('#diagnostics.active')).toBeVisible();
+  await page.waitForTimeout(350);
+
+  const midOverscroll = await page.evaluate(async () => {
+    const main = document.getElementById('main-content')!;
+    const card = document.querySelector<HTMLElement>('#diagnostics > :not(.page-header)')!;
+    const maxScroll = Math.max(0, main.scrollHeight - main.clientHeight);
+    main.scrollTop = Math.min(80, Math.round(maxScroll / 2));
+    main.dispatchEvent(new Event('scroll'));
+    await new Promise(requestAnimationFrame);
+
+    let bouncedY = 0;
+    let reversedScrollTop = 0;
+    if (typeof Touch === 'function' && typeof TouchEvent === 'function') {
+      const sendTouch = (type: string, y: number) => {
+        const t = new Touch({identifier: 31, target: card, clientX: 195, clientY: y, pageX: 195, pageY: y});
+        main.dispatchEvent(new TouchEvent(type, {
+          cancelable: type !== 'touchend',
+          bubbles: true,
+          touches: type === 'touchend' ? [] : [t],
+          targetTouches: type === 'touchend' ? [] : [t],
+          changedTouches: [t],
+        }));
+      };
+      sendTouch('touchstart', 320);
+      sendTouch('touchmove', 340);
+      await new Promise(requestAnimationFrame);
+      sendTouch('touchmove', 470);
+      await new Promise(requestAnimationFrame);
+      bouncedY = card.style.transform ? new DOMMatrixReadOnly(getComputedStyle(card).transform).m42 : 0;
+
+      // Reverse downward within same gesture -> cleanly returns from bounce into scrolling down
+      sendTouch('touchmove', 290);
+      await new Promise(requestAnimationFrame);
+      reversedScrollTop = main.scrollTop;
+      sendTouch('touchend', 290);
+      await new Promise(r => setTimeout(r, 450));
+    }
+    return {
+      maxScroll,
+      bouncedY: +bouncedY.toFixed(2),
+      reversedScrollTop: +reversedScrollTop.toFixed(2),
+      settledTransform: card.style.transform,
+    };
+  });
+  expect(midOverscroll.maxScroll).toBeGreaterThan(20);
+  expect(midOverscroll.bouncedY).toBeGreaterThan(10);
+  expect(midOverscroll.reversedScrollTop).toBeGreaterThan(0);
+  expect(midOverscroll.settledTransform).toBe('');
+
+  // 2. Centered #alert-modal on Android triggers basicModalOpen on open and scales down cleanly on close
+  await page.locator('#nav .nav-item[data-target="settings"]').first().click();
+  await expect(page.locator('#settings.active')).toBeVisible();
+  await page.waitForTimeout(340);
+
+  await page.evaluate(() => {
+    const alertOverlay = document.getElementById('alert-modal')!;
+    document.getElementById('alert-modal-title')!.textContent = '提示';
+    document.getElementById('alert-modal-text')!.textContent = '动画回归检查';
+    alertOverlay.classList.remove('hidden');
+  });
+  await page.waitForTimeout(24);
+  const alertOpenCheck = await page.evaluate(() => {
+    const content = document.querySelector<HTMLElement>('#alert-modal .modal-content')!;
+    const anim = getComputedStyle(content).animationName;
+    const scale = new DOMMatrixReadOnly(getComputedStyle(content).transform).a;
+    return {anim, scale: +scale.toFixed(3)};
+  });
+  expect(alertOpenCheck.anim).toBe('basicModalOpen');
+  expect(alertOpenCheck.scale).toBeGreaterThan(1);
+
+  await page.waitForTimeout(340);
+  await page.evaluate(() => {
+    document.getElementById('alert-modal')!.classList.add('hidden');
+  });
+  await page.waitForTimeout(40);
+  const alertCloseCheck = await page.evaluate(() => {
+    const content = document.querySelector<HTMLElement>('#alert-modal .modal-content')!;
+    const cs = getComputedStyle(content);
+    const scale = new DOMMatrixReadOnly(cs.transform).a;
+    return {
+      transitionProp: cs.transitionProperty,
+      scale: +scale.toFixed(3),
+      opacity: Number.parseFloat(cs.opacity),
+    };
+  });
+  expect(alertCloseCheck.transitionProp).toContain('transform');
+  expect(alertCloseCheck.scale).toBeLessThan(1);
+  expect(alertCloseCheck.opacity).toBeLessThan(1);
+
+  // 3. Bottom sheet #add-modal on Android slides down with opacity: 1 when closed, and snap-back stays settled
+  await page.locator('#nav .nav-item[data-target="accounts"]').first().click();
+  await expect(page.locator('#accounts.active')).toBeVisible();
+  await page.waitForTimeout(340);
+
+  await page.locator('#btn-show-add').click();
+  await expect(page.locator('#add-modal')).toBeVisible();
+  await page.waitForTimeout(380);
+
+  // Drag up & down slightly on grabber below dismiss threshold, verify settled snap-back never replays basicSheetOpen
+  const sheetSnap = await page.evaluate(async () => {
+    const overlay = document.getElementById('add-modal')!;
+    const grabber = overlay.querySelector<HTMLElement>('.basic-sheet-grabber')!;
+    const content = overlay.querySelector<HTMLElement>('.modal-content')!;
+    const r = grabber.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    grabber.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, cancelable: true, pointerId: 41, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y}));
+    grabber.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, cancelable: true, pointerId: 41, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y - 40}));
+    await new Promise(requestAnimationFrame);
+    const pulledUpY = new DOMMatrixReadOnly(getComputedStyle(content).transform).m42;
+    grabber.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, cancelable: true, pointerId: 41, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y + 40}));
+    await new Promise(requestAnimationFrame);
+    const pulledDownY = new DOMMatrixReadOnly(getComputedStyle(content).transform).m42;
+    grabber.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, cancelable: true, pointerId: 41, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y + 40}));
+    await new Promise(r2 => setTimeout(r2, 320));
+    return {
+      pulledUpY: +pulledUpY.toFixed(1),
+      pulledDownY: +pulledDownY.toFixed(1),
+      settledClass: overlay.classList.contains('is-modal-settled'),
+      replayedAnim: getComputedStyle(content).animationName,
+    };
+  });
+  expect(sheetSnap.pulledUpY).toBeLessThan(-4);
+  expect(sheetSnap.pulledDownY).toBeGreaterThan(15);
+  expect(sheetSnap.settledClass).toBe(true);
+  expect(sheetSnap.replayedAnim).toBe('none');
+
+  // Closing sheet slides .modal-content downward while keeping opacity === 1
+  await page.locator('#add-modal .basic-sheet-icon-btn.is-close').click();
+  await page.waitForTimeout(240);
+  const sheetClosed = await page.evaluate(() => {
+    const overlay = document.getElementById('add-modal')!;
+    const content = overlay.querySelector<HTMLElement>('.modal-content')!;
+    const cs = getComputedStyle(content);
+    const m = new DOMMatrixReadOnly(cs.transform);
+    return {
+      hidden: overlay.classList.contains('hidden'),
+      contentOpacity: Number.parseFloat(cs.opacity),
+      slideYRatio: +(m.m42 / Math.max(1, content.offsetHeight)).toFixed(2),
+    };
+  });
+  expect(sheetClosed.hidden).toBe(true);
+  expect(sheetClosed.contentOpacity).toBe(1);
+  expect(sheetClosed.slideYRatio).toBeCloseTo(1, 1);
 });

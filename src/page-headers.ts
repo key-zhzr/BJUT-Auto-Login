@@ -79,12 +79,17 @@ export function setupPageHeaders() {
     const paddingLeft = Number.parseFloat(mainStyle.paddingLeft) || 0;
     const paddingRight = Number.parseFloat(mainStyle.paddingRight) || 0;
     const headerTopVal = `${Math.ceil(paddingTop + Math.max(0, bounds.top))}px`;
+    const logsPadZero = paddingTop === 0 && (
+      Boolean(document.getElementById('logs')?.classList.contains('active'))
+      || main.classList.contains('is-overlay-slide')
+    );
     const isSliding = main.classList.contains('is-page-sliding');
     syncScrollState(true);
     for (const header of headers) {
-      setCachedHeaderVar(lastHeaderTopValues, header, '--header-top', headerTopVal);
       const parentPage = header.parentElement;
       const isLogsHeader = parentPage?.id === 'logs';
+      if (logsPadZero && !isLogsHeader) continue;
+      setCachedHeaderVar(lastHeaderTopValues, header, '--header-top', headerTopVal);
       if (isSliding || !parentPage?.classList.contains('active')) {
         // Keep exact gutter metrics ready before slide frames finish so header veils never jump.
         const fallbackLeft = `${isLogsHeader ? 0 : Math.max(0, Math.round(paddingLeft))}px`;

@@ -359,7 +359,8 @@
   max-height: min(74dvh, 480px);
   overflow-x: hidden;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: none;
+  overscroll-behavior-y: none;
   box-sizing: border-box;
   z-index: 3600;
   border-radius: 20px;
@@ -431,6 +432,13 @@
     0 8px 20px rgba(0, 0, 0, 0.3);
 }
 
+.header-overflow-menu.header-overflow-subcard.is-open:not(.is-morphing) {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  overscroll-behavior-y: none;
+}
+
 .header-overflow-subcard::after {
   display: none;
 }
@@ -470,6 +478,13 @@
   max-height: none !important;
   contain: layout style paint;
   will-change: transform, width, height, border-radius, opacity;
+}
+
+.header-overflow-menu.is-morphing > .header-overflow-menu-content {
+  /* The rows keep their final width as the surface expands from the right. */
+  position: relative;
+  left: 100%;
+  transform: translateX(-100%);
 }
 
 .header-overflow-menu.is-morphing .header-overflow-menu-content > * {

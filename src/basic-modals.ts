@@ -103,7 +103,7 @@ const HANDLE_ZONE_SELECTOR = [
 ].join(',');
 
 const HANDLE_INTERACTIVE_SELECTOR = 'button,input,textarea,select,a,label,.custom-select';
-const BODY_INTERACTIVE_SELECTOR = 'button,input,textarea,select,a,.custom-select-options';
+const BODY_INTERACTIVE_SELECTOR = 'button,input,textarea,select,a,.custom-select,.custom-select-options,.switch';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -351,9 +351,10 @@ export function classifyModal(overlay: HTMLElement): void {
   setDataset('basicModalSheetHeader', headerMode);
 }
 
-function clearDragState(overlay: HTMLElement, content: HTMLElement | null): void {
-  if (overlay.classList.contains('is-modal-dragging') || overlay.classList.contains('is-modal-snapping')) {
-    overlay.classList.remove('is-modal-dragging', 'is-modal-snapping');
+function clearDragState(overlay: HTMLElement, content: HTMLElement | null, clearLifecycle = true): void {
+  overlay.classList.remove('is-modal-dragging', 'is-modal-snapping');
+  if (clearLifecycle) {
+    overlay.classList.remove('is-closing', 'is-modal-settled');
   }
   if (overlay.style.getPropertyValue('--basic-modal-scrim-alpha')) {
     overlay.style.removeProperty('--basic-modal-scrim-alpha');
@@ -486,15 +487,25 @@ function attachDragToDismiss(overlay: HTMLElement, wiredOverlays: WeakSet<HTMLEl
   wiredOverlays.add(overlay);
 
   let activePointerId: number | null = null;
+  let activeTouchId: number | null = null;
   let startX = 0;
   let startY = 0;
-  let lastY = 0;
-  let lastTime = 0;
-  let velocity = 0;
+  let lockBaseY = 0;
   let offset = 0;
   let fromHandle = false;
   let lockedDrag = false;
+  let sheetHeight = 320;
+  let sheetScrollable = false;
+  let velSamples: Array<{ t: number; y: number }> = [];
+  let dragFrame = 0;
   let snapTimer = 0;
+
+  const findTouchById = (list: TouchList, id: number): Touch | null => {
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i].identifier === id) return list[i];
+    }
+    return null;
+  };
 
   const finishSnap = () => {
     window.clearTimeout(snapTimer);
@@ -508,120 +519,227 @@ function attachDragToDismiss(overlay: HTMLElement, wiredOverlays: WeakSet<HTMLEl
     }
   };
 
+  const paintDragFrame = () => {
+    dragFrame = 0;
+    if (!lockedDrag) return;
+    const scrimAlpha = Math.max(0.18, 1 - Math.max(0, offset) / Math.max(220, sheetHeight * 0.78));
+    content.style.transform = `translate3d(0, ${offset.toFixed(1)}px, 0)`;
+    overlay.style.setProperty('--basic-modal-scrim-alpha', scrimAlpha.toFixed(3));
+  };
+
+  const scheduleDragPaint = () => {
+    if (!dragFrame) {
+      dragFrame = requestAnimationFrame(paintDragFrame);
+    }
+  };
+
+  const computeReleaseVelocity = (now: number): number => {
+    const valid = velSamples.filter(s => now - s.t <= 80);
+    if (valid.length < 2) return 0;
+    const oldest = valid[0];
+    const newest = valid[valid.length - 1];
+    const dt = newest.t - oldest.t;
+    if (now - newest.t > 75 || dt < 6) return 0;
+    return (newest.y - oldest.y) / dt;
+  };
+
   const resetGesture = () => {
+    if (dragFrame) {
+      cancelAnimationFrame(dragFrame);
+      dragFrame = 0;
+    }
     if (activePointerId !== null && content.hasPointerCapture?.(activePointerId)) {
       content.releasePointerCapture(activePointerId);
     }
     activePointerId = null;
+    activeTouchId = null;
     lockedDrag = false;
     offset = 0;
-    velocity = 0;
+    velSamples = [];
   };
 
-  content.addEventListener('pointerdown', event => {
-    if (!isBasicTheme() || !isNarrowViewport()) return;
-    if (overlay.dataset.basicModalKind !== 'sheet' || overlay.dataset.basicModalGuarded === 'true') return;
-    if (overlay.classList.contains('hidden') || overlay.classList.contains('is-closing')) return;
-    if (event.isPrimary === false || (event.pointerType === 'mouse' && event.button !== 0)) return;
+  const beginTracking = (target: EventTarget | null, clientX: number, clientY: number, timeStamp: number): boolean => {
+    if (!isBasicTheme() || !isNarrowViewport()) return false;
+    if (overlay.dataset.basicModalKind !== 'sheet' || overlay.dataset.basicModalGuarded === 'true') return false;
+    if (overlay.classList.contains('hidden') || overlay.classList.contains('is-closing')) return false;
 
-    const target = event.target instanceof Element ? event.target : null;
-    if (!target) return;
+    const el = target instanceof Element ? target : null;
+    if (!el) return false;
 
-    const inHandleZone = Boolean(target.closest(HANDLE_ZONE_SELECTOR));
+    const inHandleZone = Boolean(el.closest(HANDLE_ZONE_SELECTOR));
+    sheetScrollable = content.scrollHeight > content.clientHeight + 2;
     if (inHandleZone) {
-      if (target.closest(HANDLE_INTERACTIVE_SELECTOR)) return;
+      if (el.closest(HANDLE_INTERACTIVE_SELECTOR)) return false;
     } else {
-      if (target.closest(BODY_INTERACTIVE_SELECTOR)) return;
-      if (content.scrollTop > 0) return;
+      if (el.closest(BODY_INTERACTIVE_SELECTOR)) return false;
+      if (sheetScrollable && content.scrollTop > 0.5) return false;
     }
 
     finishSnap();
-    activePointerId = event.pointerId;
-    startX = event.clientX;
-    startY = event.clientY;
-    lastY = event.clientY;
-    lastTime = event.timeStamp || performance.now();
-    velocity = 0;
+    if (dragFrame) {
+      cancelAnimationFrame(dragFrame);
+      dragFrame = 0;
+    }
+    sheetHeight = Math.max(220, content.offsetHeight || 320);
+    startX = clientX;
+    startY = clientY;
+    lockBaseY = clientY;
     offset = 0;
     fromHandle = inHandleZone;
     lockedDrag = false;
-  });
+    velSamples = [{ t: timeStamp || performance.now(), y: clientY }];
+    return true;
+  };
 
-  content.addEventListener('pointermove', event => {
-    if (activePointerId !== event.pointerId) return;
-
-    const dx = event.clientX - startX;
-    const dy = event.clientY - startY;
+  const updateTracking = (
+    clientX: number,
+    clientY: number,
+    timeStamp: number,
+    prevent: () => void,
+    pointerIdForCapture: number | null,
+  ) => {
+    const dx = clientX - startX;
+    const dy = clientY - startY;
+    const now = timeStamp || performance.now();
 
     if (!lockedDrag) {
       if (fromHandle) {
         if (Math.abs(dy) <= 4 || Math.abs(dy) < Math.abs(dx)) return;
+      } else if (!sheetScrollable) {
+        if (Math.abs(dx) > Math.abs(dy) * 1.15 && Math.abs(dx) > 6) {
+          resetGesture();
+          return;
+        }
+        if (Math.abs(dy) <= 6 || Math.abs(dy) <= Math.abs(dx) * 1.1) return;
       } else {
-        if (dy < -6 || Math.abs(dx) > Math.abs(dy) || content.scrollTop > 0) {
+        if (dy < -6 || Math.abs(dx) > Math.abs(dy) || content.scrollTop > 0.5) {
           resetGesture();
           return;
         }
         if (dy <= 8 || dy <= Math.abs(dx) * 1.2) return;
       }
       lockedDrag = true;
-      overlay.classList.add('is-modal-dragging');
-      try {
-        content.setPointerCapture?.(event.pointerId);
-      } catch {
-        // Ignore synthetic pointer events without capture backing.
+      const deadzone = fromHandle ? 4 : (!sheetScrollable ? 6 : 8);
+      lockBaseY = startY + Math.sign(dy) * Math.min(Math.abs(dy), deadzone);
+      velSamples = [{ t: now, y: clientY }];
+      overlay.classList.add('is-modal-dragging', 'is-modal-settled');
+      if (pointerIdForCapture !== null) {
+        try {
+          content.setPointerCapture?.(pointerIdForCapture);
+        } catch {
+          // Ignore synthetic pointer events without capture backing.
+        }
       }
     }
 
-    if (event.cancelable) event.preventDefault();
+    prevent();
 
-    const now = event.timeStamp || performance.now();
-    const dt = Math.max(1, now - lastTime);
-    const instantVelocity = (event.clientY - lastY) / dt;
-    velocity = velocity * 0.45 + instantVelocity * 0.55;
-    lastY = event.clientY;
-    lastTime = now;
+    velSamples.push({ t: now, y: clientY });
+    while (velSamples.length > 2 && now - velSamples[0].t > 80) {
+      velSamples.shift();
+    }
 
-    offset = dy >= 0 ? dy : -rubberBand(-dy, 36);
-    const height = Math.max(220, content.getBoundingClientRect().height || 320);
-    const scrimAlpha = Math.max(0.18, 1 - Math.max(0, offset) / Math.max(220, height * 0.78));
+    const dragDy = clientY - lockBaseY;
+    offset = dragDy >= 0 ? dragDy : -rubberBand(-dragDy, 36);
+    scheduleDragPaint();
+  };
 
-    content.style.transform = `translate3d(0, ${offset.toFixed(1)}px, 0)`;
-    overlay.style.setProperty('--basic-modal-scrim-alpha', scrimAlpha.toFixed(3));
-  });
-
-  const completeDrag = (event: PointerEvent) => {
-    if (activePointerId !== event.pointerId) return;
+  const finishTracking = (committed: boolean, timeStamp: number) => {
     const wasLocked = lockedDrag;
+    if (wasLocked && dragFrame) {
+      cancelAnimationFrame(dragFrame);
+      paintDragFrame();
+    }
     const finalOffset = offset;
-    const finalVelocity = velocity;
+    const finalVelocity = computeReleaseVelocity(timeStamp || performance.now());
     resetGesture();
 
     if (!wasLocked) return;
 
-    const height = Math.max(220, content.getBoundingClientRect().height || 320);
-    const dismissThreshold = Math.min(130, height * 0.34);
-    const shouldDismiss = event.type === 'pointerup'
+    const dismissThreshold = Math.min(130, sheetHeight * 0.34);
+    const shouldDismiss = committed
       && (finalOffset > dismissThreshold || (finalVelocity > 0.55 && finalOffset > 28));
 
     overlay.classList.remove('is-modal-dragging');
 
     if (shouldDismiss) {
-      lastDragDismissAt = Date.now();
-      content.style.transform = '';
-      overlay.style.removeProperty('--basic-modal-scrim-alpha');
-      findDismissButton(overlay)?.click();
-      return;
+      const dismissBtn = findDismissButton(overlay);
+      if (dismissBtn) {
+        lastDragDismissAt = Date.now();
+        overlay.classList.add('is-closing', 'is-modal-settled');
+        content.style.transform = '';
+        overlay.style.removeProperty('--basic-modal-scrim-alpha');
+        dismissBtn.click();
+        return;
+      }
     }
 
-    overlay.classList.add('is-modal-snapping');
+    overlay.classList.add('is-modal-snapping', 'is-modal-settled');
     content.style.transform = '';
     overlay.style.removeProperty('--basic-modal-scrim-alpha');
     content.addEventListener('transitionend', onSnapTransitionEnd);
     snapTimer = window.setTimeout(finishSnap, 320);
   };
 
-  content.addEventListener('pointerup', completeDrag);
-  content.addEventListener('pointercancel', completeDrag);
+  // Dedicated native touch handling so Android WebView pan scrolling does not cancel drags mid-gesture.
+  content.addEventListener('touchstart', event => {
+    if (event.touches.length !== 1 || activeTouchId !== null) return;
+    if (activePointerId !== null) resetGesture();
+    const touch = event.touches[0];
+    if (!beginTracking(event.target, touch.clientX, touch.clientY, event.timeStamp)) return;
+    activeTouchId = touch.identifier;
+  }, { passive: true });
+
+  content.addEventListener('touchmove', event => {
+    if (activeTouchId === null) return;
+    const touch = findTouchById(event.touches, activeTouchId);
+    if (!touch) return;
+    updateTracking(
+      touch.clientX,
+      touch.clientY,
+      event.timeStamp,
+      () => {
+        if (event.cancelable) event.preventDefault();
+      },
+      null,
+    );
+  }, { passive: false });
+
+  const endTouchTracking = (event: TouchEvent, committed: boolean) => {
+    if (activeTouchId === null) return;
+    if (findTouchById(event.touches, activeTouchId)) return;
+    finishTracking(committed, event.timeStamp);
+  };
+  content.addEventListener('touchend', event => endTouchTracking(event, true), { passive: true });
+  content.addEventListener('touchcancel', event => endTouchTracking(event, false), { passive: true });
+
+  content.addEventListener('pointerdown', event => {
+    if (activeTouchId !== null) return;
+    if (event.isPrimary === false || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    if (!beginTracking(event.target, event.clientX, event.clientY, event.timeStamp)) return;
+    activePointerId = event.pointerId;
+  });
+
+  content.addEventListener('pointermove', event => {
+    if (activeTouchId !== null || activePointerId !== event.pointerId) return;
+    updateTracking(
+      event.clientX,
+      event.clientY,
+      event.timeStamp,
+      () => {
+        if (event.cancelable) event.preventDefault();
+      },
+      event.pointerId,
+    );
+  });
+
+  const completePointerDrag = (event: PointerEvent) => {
+    if (activeTouchId !== null || activePointerId !== event.pointerId) return;
+    finishTracking(event.type === 'pointerup', event.timeStamp);
+  };
+
+  content.addEventListener('pointerup', completePointerDrag);
+  content.addEventListener('pointercancel', completePointerDrag);
 }
 
 /**
@@ -646,6 +764,14 @@ export function setupBasicModals(): void {
 
     if (!observedOverlays.has(overlay)) {
       observedOverlays.add(overlay);
+      const content = overlay.querySelector<HTMLElement>('.modal-content');
+      content?.addEventListener('animationend', event => {
+        if (event.target !== content) return;
+        if (event.animationName !== 'basicSheetOpen' && event.animationName !== 'basicModalOpen') return;
+        if (!overlay.classList.contains('hidden') && !overlay.classList.contains('is-closing')) {
+          overlay.classList.add('is-modal-settled');
+        }
+      });
       let wasHidden = overlay.classList.contains('hidden');
       const classObserver = new MutationObserver(() => {
         if (!overlay.isConnected) return;
@@ -653,8 +779,10 @@ export function setupBasicModals(): void {
         if (isHidden === wasHidden) return;
         wasHidden = isHidden;
         if (!isHidden) {
-          clearDragState(overlay, overlay.querySelector<HTMLElement>('.modal-content'));
+          clearDragState(overlay, overlay.querySelector<HTMLElement>('.modal-content'), true);
           syncSheetLayout(overlay, slotStates);
+        } else {
+          clearDragState(overlay, overlay.querySelector<HTMLElement>('.modal-content'), true);
         }
       });
       classObserver.observe(overlay, { attributes: true, attributeFilter: ['class'] });

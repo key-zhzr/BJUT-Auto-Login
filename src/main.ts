@@ -37,7 +37,7 @@ import { NetworkExperience } from './network-experience';
 import { LoginProgressView } from './login-progress-view';
 import { renderNetworkEvents } from './network-events-view';
 import { setupKeyboardNavigation } from './keyboard-navigation';
-import { isLiquidNavAnimating, setupLiquidNav, syncLiquidNav, whenLiquidNavSettled } from './liquid-nav';
+import { isLiquidNavAnimating, setLiquidNavStageHandler, setupLiquidNav, syncLiquidNav, whenLiquidNavSettled } from './liquid-nav';
 import {
   Activity, AlertCircle, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpCircle, BarChart2, Bell, Check, CheckCircle, ChevronDown, ChevronUp,
   ChevronLeft, ChevronRight, CircleDollarSign, ClipboardCopy, ClipboardPaste, Clock, Copy, CreditCard, Database, Download, Edit2, ExternalLink, Eye, FileText, Filter, GripVertical,
@@ -286,7 +286,11 @@ function setLoadingMaskVisible(visible: boolean, text = '正在启动 BJUT-AL…
   mask.classList.toggle('is-visible', visible);
   mask.setAttribute('aria-hidden', visible ? 'false' : 'true');
   if (!visible) {
-    window.requestAnimationFrame(() => syncLiquidNav({ animate: false }));
+    window.requestAnimationFrame(() => {
+      syncLiquidNav({ animate: false });
+      const mainEl = document.getElementById('main-content');
+      if (mainEl) measureNormalMainBox(mainEl);
+    });
     scheduleAndroidPagePrewarm();
   }
 }
@@ -428,7 +432,13 @@ document.getElementById('titlebar-maximize')?.addEventListener('click', async ()
     await syncWindowMaximizeGlyph();
   } catch(err) {}
 });
-window.addEventListener('resize', () => { void syncWindowMaximizeGlyph(); }, { passive: true });
+window.addEventListener('resize', () => {
+  void syncWindowMaximizeGlyph();
+  invalidateMainBoxAndStage();
+}, { passive: true });
+window.addEventListener('bjut-safe-area-change', () => {
+  invalidateMainBoxAndStage();
+}, { passive: true });
 void syncWindowMaximizeGlyph();
 document.getElementById('titlebar-close')?.addEventListener('click', () => {
   try { getCurrentWindow().close(); } catch(err) {}
@@ -1683,8 +1693,19 @@ const navPageLinks = Array.from(document.querySelectorAll<HTMLButtonElement>('[d
 const pages = document.querySelectorAll<HTMLElement>('.page');
 if (IS_ANDROID) {
   pages.forEach(page => {
-    page.inert = !page.classList.contains('active');
+    if (page.classList.contains('active')) {
+      page.removeAttribute('aria-hidden');
+    } else {
+      page.setAttribute('aria-hidden', 'true');
+    }
   });
+  document.getElementById('main-content')?.addEventListener('focusin', event => {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const page = target?.closest<HTMLElement>('.page');
+    if (page && !page.classList.contains('active')) {
+      target?.blur();
+    }
+  }, true);
 }
 const networkStatus = document.getElementById('network-status')!;
 const networkDetail = document.getElementById('network-detail')!;
@@ -3171,6 +3192,7 @@ const VPN_SUMMARY_LABELS: Record<string, string> = {
 };
 
 let activeSettingsSubpage: string | null = null;
+let settingsSubpageInitialized = false;
 let settingsMotionTimer: number | null = null;
 
 function setSettingsSummaryText(id: string, text: string) {
@@ -3262,18 +3284,22 @@ function openSettingsSubpage(
   const homeEl = document.getElementById('settings-home');
   const subpageEls = document.querySelectorAll<HTMLElement>('.settings-subpage[data-settings-subpage]');
 
-  if (backBtn) backBtn.hidden = !nextSubpage;
-  if (titleEl) titleEl.textContent = meta ? meta.title : SETTINGS_COPY.pageTitle;
-  if (homeEl) homeEl.hidden = Boolean(nextSubpage);
+  let visiblePanel: HTMLElement | null = null;
+  if (changed || !settingsSubpageInitialized) {
+    settingsSubpageInitialized = true;
+    if (backBtn) backBtn.hidden = !nextSubpage;
+    if (titleEl) titleEl.textContent = meta ? meta.title : SETTINGS_COPY.pageTitle;
+    if (homeEl) homeEl.hidden = Boolean(nextSubpage);
 
-  let visiblePanel: HTMLElement | null = nextSubpage ? null : homeEl;
-  subpageEls.forEach(panel => {
-    const isMatch = panel.dataset.settingsSubpage === nextSubpage;
-    panel.hidden = !isMatch;
-    panel.classList.remove('settings-subpage-enter');
-    if (isMatch) visiblePanel = panel;
-  });
-  homeEl?.classList.remove('settings-home-enter');
+    visiblePanel = nextSubpage ? null : homeEl;
+    subpageEls.forEach(panel => {
+      const isMatch = panel.dataset.settingsSubpage === nextSubpage;
+      panel.hidden = !isMatch;
+      panel.classList.remove('settings-subpage-enter');
+      if (isMatch) visiblePanel = panel;
+    });
+    homeEl?.classList.remove('settings-home-enter');
+  }
 
   if (!nextSubpage) {
     if (!options.deferSummaries) syncSettingsOverviewSummaries();
@@ -3319,13 +3345,133 @@ const NAV_PAGE_ORDER: Record<string, number> = {
   logs: 3,
   settings: 4,
 };
+interface MainContentBoxCache {
+  top: number;
+  left: number;
+  width: number;
+  vw: number;
+  vh: number;
+}
+interface StagedNavPage {
+  id: string;
+  el: HTMLElement;
+  headerEl: HTMLElement | null;
+  forward: boolean;
+  prevScrollTop: number;
+  targetScrollTop: number;
+}
+interface ActiveOverlaySlide {
+  enteringEl: HTMLElement;
+  leavingEl: HTMLElement;
+  headerEl: HTMLElement | null;
+  targetId: string;
+  targetScrollTop: number;
+  cleanupScrollIntent: () => void;
+}
+
+let cachedMainContentBox: MainContentBoxCache | null = null;
+let stagedNavPage: StagedNavPage | null = null;
+let activeOverlaySlide: ActiveOverlaySlide | null = null;
 let cancelPageSlide: (() => void) | null = null;
 let activeLeavingPage: HTMLElement | null = null;
+let activeLeavingHeader: HTMLElement | null = null;
 let pageTransitionSeq = 0;
 let pendingPageTransitionTasks: Array<{ seq: number; run: () => void }> = [];
 
 let deferredTaskFlushTimer: number | null = null;
 let navSettlingCleanup: (() => void) | null = null;
+
+function measureNormalMainBox(mainEl: HTMLElement): MainContentBoxCache | null {
+  if (
+    document.getElementById('logs')?.classList.contains('active')
+    || mainEl.classList.contains('is-overlay-slide')
+    || activeOverlaySlide
+  ) {
+    return null;
+  }
+  const style = getComputedStyle(mainEl);
+  const padTop = Number.parseFloat(style.paddingTop) || 0;
+  const padLeft = Number.parseFloat(style.paddingLeft) || 0;
+  const padRight = Number.parseFloat(style.paddingRight) || 0;
+  const scrollInset = Number.parseFloat(style.getPropertyValue('--scroll-inset')) || 0;
+  const width = mainEl.clientWidth - padLeft - padRight;
+  if (width <= 0) return null;
+  cachedMainContentBox = {
+    top: padTop,
+    left: padLeft + scrollInset / 2,
+    width,
+    vw: window.innerWidth,
+    vh: window.innerHeight,
+  };
+  return cachedMainContentBox;
+}
+
+function clearStagedNavPage() {
+  if (!stagedNavPage) return;
+  const { el, headerEl } = stagedNavPage;
+  stagedNavPage = null;
+  el.classList.remove('page-nav-stage', 'page-nav-stage-right', 'page-nav-stage-left');
+  el.style.top = '';
+  el.style.left = '';
+  el.style.width = '';
+  el.style.height = '';
+  if (headerEl) headerEl.style.top = '';
+}
+
+function invalidateMainBoxAndStage() {
+  cachedMainContentBox = null;
+  clearStagedNavPage();
+  const mainEl = document.getElementById('main-content');
+  if (mainEl) {
+    window.requestAnimationFrame(() => {
+      const curMain = document.getElementById('main-content');
+      if (curMain) measureNormalMainBox(curMain);
+    });
+  }
+}
+
+function commitOverlaySlide() {
+  if (!activeOverlaySlide) return;
+  const slide = activeOverlaySlide;
+  activeOverlaySlide = null;
+  slide.cleanupScrollIntent();
+
+  const mainEl = document.getElementById('main-content');
+  mainEl?.classList.remove('is-overlay-slide');
+
+  slide.enteringEl.classList.remove('page-slide-overlay', 'page-slide-from-right', 'page-slide-from-left');
+  slide.enteringEl.style.top = '';
+  slide.enteringEl.style.left = '';
+  slide.enteringEl.style.width = '';
+  slide.enteringEl.style.height = '';
+  if (slide.headerEl) slide.headerEl.style.top = '';
+
+  slide.leavingEl.classList.remove('page-slide-leave-in-flow', 'page-slide-leave-left', 'page-slide-leave-right');
+  slide.leavingEl.style.top = '';
+  slide.leavingEl.style.left = '';
+  slide.leavingEl.style.width = '';
+  slide.leavingEl.style.height = '';
+
+  if (mainEl) {
+    if (slide.targetId === 'logs') {
+      if (mainEl.scrollTop >= 1) mainEl.scrollTo({ top: 0, behavior: 'auto' });
+      const logsTop = document.querySelector<HTMLElement>('#logs .logs-container')?.scrollTop ?? 0;
+      mainEl.classList.toggle('is-scrolled', logsTop > 4);
+    } else {
+      if (Math.abs(mainEl.scrollTop - slide.targetScrollTop) >= 1) {
+        mainEl.scrollTo({ top: slide.targetScrollTop, behavior: 'auto' });
+      }
+      mainEl.classList.toggle('is-scrolled', slide.targetScrollTop > 4);
+      if (
+        !cachedMainContentBox
+        || cachedMainContentBox.vw !== window.innerWidth
+        || cachedMainContentBox.vh !== window.innerHeight
+      ) {
+        measureNormalMainBox(mainEl);
+      }
+    }
+  }
+}
 
 function clearNavSettlingState() {
   if (navSettlingCleanup) {
@@ -3334,6 +3480,104 @@ function clearNavSettlingState() {
     cleanup();
   }
   document.getElementById('main-content')?.classList.remove('is-nav-settling');
+}
+
+function cleanupLeavingPage() {
+  commitOverlaySlide();
+  if (activeLeavingHeader) {
+    activeLeavingHeader.style.transform = '';
+    activeLeavingHeader = null;
+  }
+  if (activeLeavingPage) {
+    activeLeavingPage.classList.remove('page-slide-leave-left', 'page-slide-leave-right', 'page-slide-leave-in-flow');
+    activeLeavingPage.style.top = '';
+    activeLeavingPage.style.left = '';
+    activeLeavingPage.style.width = '';
+    activeLeavingPage.style.height = '';
+    activeLeavingPage = null;
+  }
+}
+
+function settlePendingSlideNow() {
+  clearNavSettlingState();
+  cancelPageSlide?.();
+  cancelPageSlide = null;
+  if (deferredTaskFlushTimer !== null) {
+    window.clearTimeout(deferredTaskFlushTimer);
+    deferredTaskFlushTimer = null;
+  }
+  const mainEl = document.getElementById('main-content');
+  mainEl?.classList.remove('is-page-sliding', 'is-page-slide-prep');
+  pages.forEach(page => {
+    page.classList.remove('page-slide-from-right', 'page-slide-from-left');
+  });
+  cleanupLeavingPage();
+  flushPageTransitionTasks();
+}
+
+function stageNavTargetPage(targetId: string) {
+  if (
+    !IS_ANDROID
+    || window.innerWidth > 768
+    || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
+    return;
+  }
+  const mainEl = document.getElementById('main-content');
+  if (!mainEl) return;
+  if (activeOverlaySlide || mainEl.classList.contains('is-page-sliding') || mainEl.classList.contains('is-nav-settling')) {
+    settlePendingSlideNow();
+  }
+  const prevPageEl = document.querySelector<HTMLElement>('.page.active');
+  const nextPageEl = document.getElementById(targetId);
+  if (
+    !prevPageEl
+    || !nextPageEl
+    || prevPageEl === nextPageEl
+    || targetId === 'billing-center'
+    || prevPageEl.id === 'billing-center'
+    || (targetId === 'settings' && activeSettingsSubpage !== null)
+    || (targetId === 'logs' && !warmedPageIds.has('logs'))
+  ) {
+    clearStagedNavPage();
+    return;
+  }
+  if (stagedNavPage?.id === targetId && stagedNavPage.el === nextPageEl) return;
+  clearStagedNavPage();
+
+  let box = cachedMainContentBox;
+  if (!box || box.vw !== window.innerWidth || box.vh !== window.innerHeight) {
+    box = measureNormalMainBox(mainEl);
+  }
+  if (!box && targetId !== 'logs') return;
+
+  const prevScrollTop = Math.max(0, mainEl.scrollTop);
+  const targetScrollTop = targetId === 'logs'
+    ? 0
+    : (viewScrollPositions.get(getViewScrollKey(targetId)) ?? 0);
+  const forward = (NAV_PAGE_ORDER[targetId] ?? 0) >= (NAV_PAGE_ORDER[prevPageEl.id] ?? 0);
+
+  let headerEl: HTMLElement | null = null;
+  if (targetId === 'logs') {
+    nextPageEl.style.top = `${prevScrollTop}px`;
+    nextPageEl.style.left = '0px';
+    nextPageEl.style.width = '100%';
+    nextPageEl.style.height = '100%';
+  } else if (box) {
+    nextPageEl.style.top = `${prevScrollTop - targetScrollTop + box.top}px`;
+    nextPageEl.style.left = `${box.left}px`;
+    nextPageEl.style.width = `${box.width}px`;
+    nextPageEl.style.height = '';
+    if (prevPageEl.id === 'logs') {
+      headerEl = nextPageEl.querySelector<HTMLElement>(':scope > .page-header');
+      if (headerEl) headerEl.style.top = `${box.top}px`;
+    }
+  }
+  if (nextPageEl.classList.contains('page-prewarm')) {
+    nextPageEl.classList.remove('page-prewarm');
+  }
+  nextPageEl.classList.add('page-nav-stage', forward ? 'page-nav-stage-right' : 'page-nav-stage-left');
+  stagedNavPage = { id: targetId, el: nextPageEl, headerEl, forward, prevScrollTop, targetScrollTop };
 }
 
 function flushPageTransitionTasks() {
@@ -3358,35 +3602,18 @@ function clearPageSlideState(flushTasks = false) {
   }
   const mainEl = document.getElementById('main-content');
   mainEl?.classList.remove('is-page-sliding', 'is-page-slide-prep');
-  if (activeLeavingPage) {
-    activeLeavingPage.classList.remove('page-slide-leave-left', 'page-slide-leave-right');
-    activeLeavingPage.inert = IS_ANDROID ? !activeLeavingPage.classList.contains('active') : false;
-    activeLeavingPage.style.removeProperty('--leave-top');
-    activeLeavingPage.style.removeProperty('--leave-left');
-    activeLeavingPage.style.removeProperty('--leave-width');
-    activeLeavingPage.style.removeProperty('--leave-header-offset');
-    activeLeavingPage = null;
-  }
   pages.forEach(page => {
-    page.classList.remove(
-      'page-slide-from-right',
-      'page-slide-from-left',
-      'page-slide-leave-left',
-      'page-slide-leave-right',
-    );
+    page.classList.remove('page-slide-from-right', 'page-slide-from-left');
   });
-  const syncPageInert = () => {
-    pages.forEach(page => {
-      const inert = IS_ANDROID ? !page.classList.contains('active') : false;
-      if (page.inert !== inert) page.inert = inert;
-    });
-  };
   if (flushTasks) {
     if (IS_ANDROID && isLiquidNavAnimating()) {
       const seq = pageTransitionSeq;
       if (mainEl) {
         mainEl.classList.add('is-nav-settling');
-        const onScrollIntent = () => clearNavSettlingState();
+        const onScrollIntent = () => {
+          if (activeOverlaySlide) settlePendingSlideNow();
+          else clearNavSettlingState();
+        };
         mainEl.addEventListener('touchstart', onScrollIntent, { passive: true, once: true });
         mainEl.addEventListener('wheel', onScrollIntent, { passive: true, once: true });
         navSettlingCleanup = () => {
@@ -3397,7 +3624,7 @@ function clearPageSlideState(flushTasks = false) {
       const runIfCurrent = () => {
         if (seq !== pageTransitionSeq) return;
         clearNavSettlingState();
-        syncPageInert();
+        cleanupLeavingPage();
         if (pendingPageTransitionTasks.length) {
           flushPageTransitionTasks();
         }
@@ -3405,10 +3632,14 @@ function clearPageSlideState(flushTasks = false) {
       whenLiquidNavSettled(runIfCurrent);
       deferredTaskFlushTimer = window.setTimeout(runIfCurrent, 560);
     } else {
-      syncPageInert();
+      cleanupLeavingPage();
       flushPageTransitionTasks();
     }
   } else {
+    cleanupLeavingPage();
+    pages.forEach(page => {
+      page.classList.remove('page-slide-leave-left', 'page-slide-leave-right', 'page-slide-leave-in-flow');
+    });
     pendingPageTransitionTasks = [];
   }
 }
@@ -3440,13 +3671,30 @@ function activatePage(target: string, navTarget = target) {
     CustomSelect.closeOpen(pageChanged && !shouldSlide);
   }
 
+  let matchedStage: StagedNavPage | null = null;
+  if (
+    shouldSlide
+    && stagedNavPage
+    && stagedNavPage.id === resolvedTarget
+    && stagedNavPage.el === nextPageEl
+    && prevPageId !== 'billing-center'
+    && resolvedTarget !== 'billing-center'
+    && requestedSettingsSubpage === undefined
+    && !(resolvedTarget === 'settings' && activeSettingsSubpage !== null)
+  ) {
+    matchedStage = stagedNavPage;
+    stagedNavPage = null;
+  } else {
+    clearStagedNavPage();
+  }
+
   let mainRectTop = 0;
   let prevRectTop = 0;
   let leaveLeft = 0;
   let leaveWidth = 0;
   let leaveHeight = 0;
   let leaveHeaderOffset = 0;
-  if (shouldSlide && prevPageEl && mainEl) {
+  if (shouldSlide && !matchedStage && prevPageEl && mainEl) {
     const mainRect = mainEl.getBoundingClientRect();
     const prevRect = prevPageEl.getBoundingClientRect();
     const prevHeaderRect = prevPageEl.querySelector<HTMLElement>(':scope > .page-header')?.getBoundingClientRect();
@@ -3515,10 +3763,14 @@ function activatePage(target: string, navTarget = target) {
 
   pages.forEach(page => {
     const active = page.id === resolvedTarget;
-    page.classList.remove('page-prewarm');
-    page.classList.toggle('active', active);
-    if (IS_ANDROID && page.inert !== !active) {
-      page.inert = !active;
+    if (page.classList.contains('page-prewarm')) page.classList.remove('page-prewarm');
+    if (page.classList.contains('active') !== active) page.classList.toggle('active', active);
+    if (IS_ANDROID) {
+      if (active) {
+        if (page.hasAttribute('aria-hidden')) page.removeAttribute('aria-hidden');
+      } else if (page.getAttribute('aria-hidden') !== 'true') {
+        page.setAttribute('aria-hidden', 'true');
+      }
     }
   });
 
@@ -3531,52 +3783,95 @@ function activatePage(target: string, navTarget = target) {
           : { animate: true, resetScroll: true },
       );
     } else if (pageChanged) {
-      openSettingsSubpage(null, {
-        animate: false,
-        resetScroll: false,
-        skipSave: true,
-        restoreScroll: false,
-        deferSummaries: shouldSlide,
-        skipCloseSelect: shouldSlide,
-      });
+      if (activeSettingsSubpage !== null || !settingsSubpageInitialized) {
+        openSettingsSubpage(null, {
+          animate: false,
+          resetScroll: false,
+          skipSave: true,
+          restoreScroll: false,
+          deferSummaries: shouldSlide,
+          skipCloseSelect: shouldSlide,
+        });
+      }
     } else {
       syncSettingsOverviewSummaries();
     }
   }
 
   let restoredScrollTop = 0;
-  if (pageChanged && mainEl) {
-    if (resolvedTarget === 'settings' && requestedSettingsSubpage !== undefined) {
-      if (prevScrollTop >= 1) mainEl.scrollTo({ top: 0, behavior: 'auto' });
-      mainEl.classList.remove('is-scrolled');
-      viewScrollPositions.set(getViewScrollKey('settings'), 0);
-    } else {
-      restoredScrollTop = restoreViewScrollPosition(getViewScrollKey(resolvedTarget), prevScrollTop);
-      const nextActiveScrollTop = resolvedTarget === 'logs' ? nextLogsScrollTop : restoredScrollTop;
-      mainEl.classList.toggle('is-scrolled', nextActiveScrollTop > 4);
+  if (matchedStage && shouldSlide && prevPageEl && nextPageEl && mainEl) {
+    if (Math.abs(prevScrollTop - matchedStage.prevScrollTop) >= 1) {
+      const boxTop = resolvedTarget === 'logs' ? 0 : (cachedMainContentBox?.top ?? 0);
+      nextPageEl.style.top = `${prevScrollTop - matchedStage.targetScrollTop + boxTop}px`;
     }
-    if (!shouldSlide) {
-      window.dispatchEvent(new Event('bjut-page-scroll-sync'));
+    mainEl.classList.add('is-page-sliding', 'is-overlay-slide');
+    nextPageEl.classList.remove('page-nav-stage', 'page-nav-stage-right', 'page-nav-stage-left');
+    nextPageEl.classList.add('page-slide-overlay', forward ? 'page-slide-from-right' : 'page-slide-from-left');
+    prevPageEl.classList.add('page-slide-leave-in-flow', forward ? 'page-slide-leave-left' : 'page-slide-leave-right');
+    activeLeavingPage = prevPageEl;
+    activeLeavingHeader = null;
+    const onScrollIntent = () => settlePendingSlideNow();
+    mainEl.addEventListener('touchstart', onScrollIntent, { passive: true, once: true });
+    mainEl.addEventListener('wheel', onScrollIntent, { passive: true, once: true });
+    activeOverlaySlide = {
+      enteringEl: nextPageEl,
+      leavingEl: prevPageEl,
+      headerEl: matchedStage.headerEl,
+      targetId: resolvedTarget,
+      targetScrollTop: matchedStage.targetScrollTop,
+      cleanupScrollIntent: () => {
+        mainEl.removeEventListener('touchstart', onScrollIntent);
+        mainEl.removeEventListener('wheel', onScrollIntent);
+      },
+    };
+    const nextActiveScrollTop = resolvedTarget === 'logs' ? nextLogsScrollTop : matchedStage.targetScrollTop;
+    mainEl.classList.toggle('is-scrolled', nextActiveScrollTop > 4);
+  } else {
+    if (shouldSlide && prevPageEl && nextPageEl && mainEl) {
+      const targetScrollTop = resolvedTarget === 'settings' && requestedSettingsSubpage !== undefined
+        ? 0
+        : (viewScrollPositions.get(getViewScrollKey(resolvedTarget)) ?? 0);
+      const leaveTop = (prevRectTop - mainRectTop) + targetScrollTop;
+      mainEl.classList.add('is-page-sliding');
+      if (!wasTargetWarmed) mainEl.classList.add('is-page-slide-prep');
+      prevPageEl.style.top = `${leaveTop}px`;
+      prevPageEl.style.left = `${leaveLeft}px`;
+      prevPageEl.style.width = `${leaveWidth}px`;
+      if (prevPageId === 'logs') {
+        prevPageEl.style.height = `${leaveHeight}px`;
+      } else if (prevPageEl.style.height) {
+        prevPageEl.style.height = '';
+      }
+      const prevHeaderEl = prevPageEl.querySelector<HTMLElement>(':scope > .page-header');
+      if (prevHeaderEl && leaveHeaderOffset > 0.5) {
+        prevHeaderEl.style.transform = `translate3d(0, ${leaveHeaderOffset}px, 0)`;
+        activeLeavingHeader = prevHeaderEl;
+      } else {
+        activeLeavingHeader = null;
+      }
+      prevPageEl.classList.add(forward ? 'page-slide-leave-left' : 'page-slide-leave-right');
+      nextPageEl.classList.add(forward ? 'page-slide-from-right' : 'page-slide-from-left');
+      activeLeavingPage = prevPageEl;
+    }
+
+    if (pageChanged && mainEl) {
+      if (resolvedTarget === 'settings' && requestedSettingsSubpage !== undefined) {
+        if (prevScrollTop >= 1) mainEl.scrollTo({ top: 0, behavior: 'auto' });
+        mainEl.classList.remove('is-scrolled');
+        viewScrollPositions.set(getViewScrollKey('settings'), 0);
+      } else {
+        restoredScrollTop = restoreViewScrollPosition(getViewScrollKey(resolvedTarget), prevScrollTop);
+        const nextActiveScrollTop = resolvedTarget === 'logs' ? nextLogsScrollTop : restoredScrollTop;
+        mainEl.classList.toggle('is-scrolled', nextActiveScrollTop > 4);
+      }
+      if (!shouldSlide) {
+        window.dispatchEvent(new Event('bjut-page-scroll-sync'));
+      }
     }
   }
 
   if (shouldSlide && prevPageEl && nextPageEl && mainEl) {
-    const leaveTop = (prevRectTop - mainRectTop) + restoredScrollTop;
-    mainEl.classList.add('is-page-sliding');
-    if (!wasTargetWarmed) mainEl.classList.add('is-page-slide-prep');
-    prevPageEl.style.setProperty('--leave-top', `${leaveTop}px`);
-    prevPageEl.style.setProperty('--leave-left', `${leaveLeft}px`);
-    prevPageEl.style.setProperty('--leave-width', `${leaveWidth}px`);
-    prevPageEl.style.setProperty('--leave-header-offset', `${leaveHeaderOffset}px`);
-    if (prevPageId === 'logs') {
-      prevPageEl.style.setProperty('--leave-height', `${leaveHeight}px`);
-    } else {
-      prevPageEl.style.removeProperty('--leave-height');
-    }
-    prevPageEl.classList.add(forward ? 'page-slide-leave-left' : 'page-slide-leave-right');
-    nextPageEl.classList.add(forward ? 'page-slide-from-right' : 'page-slide-from-left');
-    activeLeavingPage = prevPageEl;
-    // Close any open dropdown AFTER prevPageEl receives --leave-top and slide classes
+    // Close any open dropdown AFTER prevPageEl receives leaving geometry and slide classes
     // so the closing morph tracks the sliding/scrolled trigger seamlessly.
     CustomSelect.closeOpen();
     const animTarget = (resolvedTarget === 'billing-center'
@@ -3594,9 +3889,9 @@ function activatePage(target: string, navTarget = target) {
       if (activeTransitionSeq !== pageTransitionSeq) return;
       mainEl.classList.remove('is-page-slide-prep');
       animTarget.addEventListener('animationend', onAnimEnd);
-      timer = window.setTimeout(() => clearPageSlideState(true), 300);
+      timer = window.setTimeout(() => clearPageSlideState(true), 260);
     };
-    if (wasTargetWarmed) {
+    if (matchedStage || wasTargetWarmed) {
       releasePrep();
     } else {
       rafId = window.requestAnimationFrame(() => {
@@ -3672,11 +3967,18 @@ function activatePage(target: string, navTarget = target) {
 }
 
 function handleAndroidBack() {
+  if (CustomSelect.closeOpen()) {
+    return true;
+  }
+  if (headerMenus?.handleBack()) {
+    return true;
+  }
   const visibleModal = document.querySelector<HTMLElement>('.image-captcha-overlay:not(.hidden)')
     || document.querySelector<HTMLElement>('.config-qr-overlay:not(.hidden)')
     || document.querySelector<HTMLElement>('.modal-overlay:not(.hidden)');
   if (visibleModal) {
     const dismiss = visibleModal.querySelector<HTMLElement>([
+      '.basic-sheet-icon-btn.is-close',
       '.config-qr-close',
       '.config-transfer-dialog [data-cancel]',
       '.image-captcha-overlay:not(.hidden) [data-cancel]',
@@ -3685,8 +3987,13 @@ function handleAndroidBack() {
       '#btn-confirm-cancel',
       '#btn-alert-ok',
       '#btn-alipay-payment-close-icon',
+      '#btn-wechat-payment-close-icon',
       '#btn-password-prompt-cancel',
       '#btn-router-connect-cancel',
+      '#btn-cancel-network-profile',
+      '#btn-switch-account-cancel',
+      '#btn-list-manage-close',
+      '#router-admin-editor [data-cancel]',
       '#btn-cancel-add',
       '#btn-cancel-edit',
       '#btn-cancel-delete',
@@ -3698,6 +4005,10 @@ function handleAndroidBack() {
       dismiss.click();
       return true;
     }
+  }
+  if (headerMenus?.isLogSearchOpen()) {
+    headerMenus.setLogSearchOpen(false);
+    return true;
   }
   const activePage = document.querySelector<HTMLElement>('.page.active')?.id;
   if (activePage === 'settings' && activeSettingsSubpage) {
@@ -3747,6 +4058,10 @@ function setupNavigation() {
     const item = (event.target as HTMLElement).closest<HTMLElement>('[data-settings-target]');
     const target = item?.dataset.settingsTarget;
     if (target) openSettingsSubpage(target);
+  });
+  setLiquidNavStageHandler({
+    stage: stageNavTargetPage,
+    clear: clearStagedNavPage,
   });
   setupLiquidNav();
 }
