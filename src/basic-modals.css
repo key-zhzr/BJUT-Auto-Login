@@ -488,6 +488,30 @@
     transition: none;
   }
 
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content :is(
+    .markdown-body,
+    .network-trust-list-content,
+    .switch-account-options,
+    .diagnostic-details-list,
+    .tos-modal-body,
+    .modal-pre,
+    .router-log-content,
+    textarea
+  ) {
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content :is(
+    .markdown-body pre,
+    .diagnostic-details-matrix,
+    .router-table-scroll
+  ) {
+    overscroll-behavior: contain;
+    touch-action: pan-x pan-y;
+  }
+
   :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).is-modal-settled .modal-content {
     animation: none;
   }

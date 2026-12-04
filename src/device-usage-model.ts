@@ -250,6 +250,21 @@ export const usageScales = [
     { value: 'month', text: '每月', seconds: 0, ranges: [15552000, 31536000] },
 ] as const;
 export type UsageScale = typeof usageScales[number]['value'];
+export const usageCalendarRanges = [
+    {value: 'today', text: '今日'},
+    {value: 'thisWeek', text: '本周'},
+    {value: 'thisMonth', text: '本月'},
+] as const;
+export type UsageCalendarRange = typeof usageCalendarRanges[number]['value'];
+
+export function usageCalendarStart(range: UsageCalendarRange, now: number): number {
+    if (range === 'thisMonth') return usageMonthStart(now);
+    const today = usageBucket(now, 'day');
+    if (range === 'today') return today;
+    const weekday = new Date((today + 28800) * 1000).getUTCDay();
+    return today - ((weekday + 6) % 7) * 86400;
+}
+
 export interface UsageChartOptions {
     scale: UsageScale;
     range: number;
@@ -279,21 +294,27 @@ export function usageInterfaces(points: UsagePoint[], account = ''): {id: string
     return [...interfaces].map(([id, name]) => ({id, name})).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 }
 export function usageMonthStart(at: number): number {return usageBucket(at,'month');}
-export function usageZoom(start: number, end: number, anchor: number, factor: number): [number, number] {
-    const width = Math.max(60, Math.min(3660*86400, (end-start)*factor));
-    const ratio = end > start ? Math.max(0,Math.min(1,(anchor-start)/(end-start))) : .5;
-    return [anchor-width*ratio,anchor+width*(1-ratio)];
+export function usageZoom(start: number, end: number, ratio: number, factor: number, lastIndex: number): [number, number] {
+    const width = Math.min(lastIndex, Math.max(1, (end - start) * factor));
+    const anchor = start + (end - start) * ratio;
+    const left = Math.max(0, Math.min(lastIndex - width, anchor - width * ratio));
+    return [left, left + width];
 }
 export function usageDisplayScale(scale: UsageScale, start: number, end: number) {
     let index = usageScales.findIndex(item => item.value === scale);
     while (usageScales[index].seconds && (end-start)/usageScales[index].seconds > 4500) index++;
     return usageScales[index];
 }
+export function usageChartWindow(scale: UsageScale, start: number, end: number) {
+    const display = usageDisplayScale(scale, start, end);
+    const samplingScale = display.value === 'month' || display.value === 'day' ? 'day' : display.value === 'hour' ? 'hour' : 'minute';
+    const resolution = samplingScale === 'day' ? 86400 : samplingScale === 'hour' ? 3600 : 60;
+    return {display, sampleStart: Math.max(0, usageBucket(start, samplingScale)), resolution};
+}
 export function buildUsageChart(rows: UsagePoint[], options: UsageChartOptions): { times: number[]; curves: UsageCurve[]; samples: number; totalMb: number; scale: UsageScale } {
     const now = options.now ?? Date.now() / 1000;
     const requestedStart = options.start ?? now-options.range, requestedEnd = Math.min(now,options.end ?? now);
-    const scale = usageDisplayScale(options.scale, requestedStart, requestedEnd);
-    const resolution = scale.value === 'month' || scale.seconds >= 86400 ? 86400 : scale.seconds >= 3600 ? 3600 : 60;
+    const {display: scale, sampleStart, resolution} = usageChartWindow(options.scale, requestedStart, requestedEnd);
     const start = usageBucket(requestedStart, scale.value), end = usageBucket(requestedEnd, scale.value);
     const times: number[] = [];
     for (let at = start; at <= end && times.length < 5000;) {
@@ -308,7 +329,7 @@ export function buildUsageChart(rows: UsagePoint[], options: UsageChartOptions):
     const accepted = rows.filter(row=>Number.isFinite(row.at)&&row.at<=now&&Number.isFinite(row.usedMb)&&row.usedMb>=0&&row.sampledSeconds>0&&Number.isFinite(row.sampledSeconds)&&(!options.account||row.account===options.account)&&(options.presentation!=='interfaces'||options.interfaces===null||options.interfaces.includes(row.interfaceId)));
     let samples = 0, totalMb = 0;
     for (const row of accepted) {
-        if (row.resolution !== resolution || (row.endedAt ?? row.at)>requestedEnd) continue;
+        if (row.resolution !== resolution || row.at < sampleStart || (row.endedAt ?? row.at)>requestedEnd) continue;
         const i = index.get(usageBucket(row.at, scale.value));
         if (i === undefined) continue;
         const id = options.presentation === 'sum' ? 'sum' : row.interfaceId;
@@ -334,7 +355,7 @@ export function buildUsageChart(rows: UsagePoint[], options: UsageChartOptions):
             const currentMonth=usageMonthStart(times[i]);
             if(options.mode==='monthly'&&month!==currentMonth){
                 month=currentMonth;sum=0;
-                const stop=times[i],day=usageBucket(stop,'day'),hour=usageBucket(stop,'hour');
+                const stop=Math.max(times[i],sampleStart),day=usageBucket(stop,'day'),hour=usageBucket(stop,'hour');
                 for(const row of accepted){
                     if((options.presentation==='interfaces'&&row.interfaceId!==curve.id)||row.at<month||row.at>=stop)continue;
                     if((row.resolution===86400&&row.at<day)||(row.resolution===3600&&row.at>=day&&row.at<hour)||(row.resolution===60&&row.at>=hour))sum+=row.usedMb;

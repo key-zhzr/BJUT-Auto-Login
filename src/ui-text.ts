@@ -81,13 +81,24 @@ function setText(root: ParentNode, selector: string, value: string): void {
   if (element) element.textContent = value;
 }
 
+function setOptionalText(root: ParentNode, selector: string, value: string): void {
+  const element = root.querySelector<HTMLElement>(selector);
+  if (element) {
+    element.textContent = value;
+    element.hidden = !value;
+  }
+}
+
 function setSettingItem(root: ParentNode, controlId: string, copy: SettingItemCopy): void {
   const item = root.querySelector<HTMLElement>(`#${controlId}`)?.closest<HTMLElement>('.setting-item');
   const info = item?.querySelector<HTMLElement>('.setting-info');
   const title = info?.querySelector<HTMLElement>('h4');
   const description = info?.querySelector<HTMLElement>('p');
   if (title) title.textContent = copy.title;
-  if (description) description.textContent = copy.description;
+  if (description) {
+    description.textContent = copy.description;
+    description.hidden = !copy.description;
+  }
 }
 
 function setSettingsGroupTitle(root: ParentNode, anchorId: string, value: string): void {
@@ -126,7 +137,12 @@ export function applyConfiguredUiText(root: ParentNode = document): void {
   setText(root, '#settings-page-title', SETTINGS_COPY.pageTitle);
 
   setSettingsGroupTitle(root, 'setting-theme', SETTINGS_COPY.groups.appearance);
-  setSettingsGroupTitle(root, 'setting-more-options', SETTINGS_COPY.groups.interface);
+  const isAndroidBody = typeof document !== 'undefined' && document.body.classList.contains('is-android');
+  setSettingsGroupTitle(
+    root,
+    'setting-more-options',
+    isAndroidBody ? SETTINGS_COPY.groups.interfaceMobile : SETTINGS_COPY.groups.interface,
+  );
   setSettingsGroupTitle(root, 'setting-auto-login', SETTINGS_COPY.groups.automation);
   setSettingsGroupTitle(root, 'setting-vpn-compatibility', SETTINGS_COPY.groups.networkSecurity);
   setSettingsGroupTitle(root, 'setting-android-notification-mode', SETTINGS_COPY.groups.androidNotifications);
@@ -134,10 +150,10 @@ export function applyConfiguredUiText(root: ParentNode = document): void {
   setSettingsGroupTitle(root, 'setting-traffic-monitor', SETTINGS_COPY.groups.trafficStats);
   setSettingsGroupTitle(root, 'setting-log-level', SETTINGS_COPY.groups.advanced);
   setText(root, '#permission-health-group .setting-group-heading h3', SETTINGS_COPY.groups.permissions.title);
-  setText(root, '#permission-health-group .setting-group-heading p', SETTINGS_COPY.groups.permissions.description);
+  setOptionalText(root, '#permission-health-group .setting-group-heading p', SETTINGS_COPY.groups.permissions.description);
   const profileGroup = root.querySelector<HTMLElement>('#btn-add-network-profile')?.closest<HTMLElement>('.settings-group');
   setText(profileGroup ?? root, '.setting-group-heading h3', SETTINGS_COPY.groups.profiles.title);
-  setText(profileGroup ?? root, '.setting-group-heading p', SETTINGS_COPY.groups.profiles.description);
+  setOptionalText(profileGroup ?? root, '.setting-group-heading p', SETTINGS_COPY.groups.profiles.description);
   Object.entries(SETTINGS_COPY.items).forEach(([controlId, copy]) => setSettingItem(root, controlId, copy));
 
   setText(root, '#settings-about .settings-about-eyebrow', SETTINGS_COPY.about.eyebrow);

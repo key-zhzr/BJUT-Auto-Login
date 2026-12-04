@@ -379,7 +379,10 @@ pub(crate) async fn probe_route_with_updates(
     };
     let rules = network_rules::current();
     fn targets(probes: &[network_rules::PublicProbe]) -> Vec<(&str, ResponseCheck)> {
-        probes.iter().map(|probe| (probe.url.as_str(), probe.expect)).collect::<Vec<_>>()
+        probes
+            .iter()
+            .map(|probe| (probe.url.as_str(), probe.expect))
+            .collect::<Vec<_>>()
     }
     let v4_targets = targets(&rules.probes.ipv4);
     let v6_targets = targets(&rules.probes.ipv6);

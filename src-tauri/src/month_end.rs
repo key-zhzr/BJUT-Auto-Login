@@ -91,10 +91,17 @@ fn amounts(text: &str, name: bool) -> Vec<i64> {
         return Vec::new();
     }
     text.split(['，', ',', '；', ';', '。', '\n'])
-        .flat_map(|clause| clause.match_indices('元').map(move |(at, _)| (&clause[..at], &clause[at + '元'.len_utf8()..])))
+        .flat_map(|clause| {
+            clause
+                .match_indices('元')
+                .map(move |(at, _)| (&clause[..at], &clause[at + '元'.len_utf8()..]))
+        })
         .filter_map(|(before, after)| {
             let after = after.trim_start();
-            let unit = after.trim_start_matches(['/', '／']).trim_start().to_ascii_uppercase();
+            let unit = after
+                .trim_start_matches(['/', '／'])
+                .trim_start()
+                .to_ascii_uppercase();
             let allocation_unit = unit
                 .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c.is_whitespace());
             if ["GB", "MB", "KB", "TB", "年", "季度", "小时", "日", "次"]
@@ -227,9 +234,15 @@ mod tests {
             ("60元套餐", "550GB", 60),
             ("150元的包月不限量套餐", "不限量", 150),
         ] {
-            assert_eq!(monthly_fee(name, &format!("{quota}，超额 1 元 3 GB")), Some(fee * 10_000));
+            assert_eq!(
+                monthly_fee(name, &format!("{quota}，超额 1 元 3 GB")),
+                Some(fee * 10_000)
+            );
         }
-        assert_eq!(monthly_fee("套餐", "每月免费赠送40GB，超额按 1 元 3 GB"), None);
+        assert_eq!(
+            monthly_fee("套餐", "每月免费赠送40GB，超额按 1 元 3 GB"),
+            None
+        );
         assert_eq!(monthly_fee("套餐", "每月 1 元 3GB"), None);
         assert_eq!(monthly_fee("20元套餐", "月租30元"), None);
     }

@@ -504,7 +504,9 @@ fn is_cas_login(url: &Url) -> bool {
             _ => false,
         }
         && url.query_pairs().count() == 1
-        && url.query_pairs().any(|(key, value)| key == "service" && value == CAS_SERVICE)
+        && url
+            .query_pairs()
+            .any(|(key, value)| key == "service" && value == CAS_SERVICE)
 }
 fn trusted_https(url: &Url) -> bool {
     url.scheme() == "https"
@@ -542,7 +544,8 @@ fn complete_fingerprint(url: &mut Url, visitor: &str) {
 async fn warm_visitor(session: &mut Session) -> Result<(), String> {
     let mut url = Url::parse(ORIGIN).unwrap();
     url.set_path("/set-fingerprint");
-    url.query_pairs_mut().append_pair("fingerprint", &session.visitor);
+    url.query_pairs_mut()
+        .append_pair("fingerprint", &session.visitor);
     let mut request = session
         .client
         .get(url.clone())
@@ -638,7 +641,7 @@ async fn get(session: &mut Session, mut url: Url) -> Result<(Url, String), Strin
             continue;
         }
         if !response.status().is_success() {
-            return Err(format!("校外服务返回 HTTP {}", response.status().as_u16()).into());
+            return Err(format!("校外服务返回 HTTP {}", response.status().as_u16()));
         }
         return Ok((url, body(response).await?));
     }
@@ -701,11 +704,13 @@ async fn post(
     Ok((url, body(response).await?))
 }
 async fn verified_account(session: &mut Session, account: &str) -> Result<bool, String> {
-    let (url, text) = match get(session, Url::parse(&format!("{ORIGIN}/user/info")).unwrap()).await {
+    let (url, text) = match get(session, Url::parse(&format!("{ORIGIN}/user/info")).unwrap()).await
+    {
         Ok(page) => page,
         Err(_) => return Ok(false),
     };
-    Ok(url.host_str() == Some(HOST) && url.path() == "/user/info"
+    Ok(url.host_str() == Some(HOST)
+        && url.path() == "/user/info"
         && serde_json::from_str::<serde_json::Value>(&text)
             .ok()
             .is_some_and(|value| value["username"].as_str() == Some(account)))
@@ -753,14 +758,17 @@ mod tests {
         assert!(validate(&url).is_ok());
         for wrong in [
             url.join("/login").unwrap(),
-            url.join("/logout?service=https://webvpn.bjut.edu.cn/").unwrap(),
+            url.join("/logout?service=https://webvpn.bjut.edu.cn/")
+                .unwrap(),
             url.join("?service=https://uc.bjut.edu.cn/").unwrap(),
             url.join("#fragment").unwrap(),
         ] {
             assert!(validate(&wrong).is_err(), "{wrong}");
         }
         let mut duplicate = url;
-        duplicate.query_pairs_mut().append_pair("service", CAS_SERVICE);
+        duplicate
+            .query_pairs_mut()
+            .append_pair("service", CAS_SERVICE);
         assert!(validate(&duplicate).is_err());
     }
 

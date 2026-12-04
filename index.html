@@ -24,6 +24,8 @@
     <link rel="stylesheet" href="/src/page-layout.css" />
     <link rel="stylesheet" href="/src/header-overflow-menu.css" />
     <link rel="stylesheet" href="/src/basic-modals.css" />
+    <link rel="stylesheet" href="/src/settings-layout.css" />
+    <link rel="stylesheet" href="/src/press-feedback.css" />
   </head>
   <body>
     <div id="app-loading-mask" class="app-loading-mask is-visible" role="status" aria-live="polite">
@@ -1173,8 +1175,7 @@
                   <button class="settings-nav-item" type="button" data-settings-target="appearance">
                     <span class="settings-nav-icon"><i data-lucide="palette"></i></span>
                     <span class="settings-nav-copy">
-                      <strong>外观与界面</strong>
-                      <small>界面主题、明暗模式、强调色与控制台显示</small>
+                      <strong>外观</strong>
                     </span>
                     <span class="settings-nav-meta" id="settings-summary-appearance">Basic · 跟随系统</span>
                     <i class="settings-nav-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
@@ -1188,8 +1189,7 @@
                   <button class="settings-nav-item" type="button" data-settings-target="automation">
                     <span class="settings-nav-icon"><i data-lucide="sliders-horizontal"></i></span>
                     <span class="settings-nav-copy">
-                      <strong>自动化与网络检测</strong>
-                      <small>自动登录、检测频率、认证网卡与网络档案</small>
+                      <strong>自动化</strong>
                     </span>
                     <span class="settings-nav-meta" id="settings-summary-automation">自动检测</span>
                     <i class="settings-nav-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
@@ -1197,8 +1197,7 @@
                   <button class="settings-nav-item" type="button" data-settings-target="security">
                     <span class="settings-nav-icon"><i data-lucide="shield-check"></i></span>
                     <span class="settings-nav-copy">
-                      <strong>网络安全与权限</strong>
-                      <small>VPN 共存兼容、Wi-Fi 黑白名单与系统权限健康</small>
+                      <strong>安全与权限</strong>
                     </span>
                     <span class="settings-nav-meta" id="settings-summary-security">高兼容</span>
                     <i class="settings-nav-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
@@ -1207,7 +1206,6 @@
                     <span class="settings-nav-icon"><i data-lucide="router"></i></span>
                     <span class="settings-nav-copy">
                       <strong>路由协作</strong>
-                      <small>局域网 BJUT 路由器连接、上游接口与固件维护</small>
                     </span>
                     <span class="settings-nav-meta" id="settings-summary-router">未连接</span>
                     <i class="settings-nav-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
@@ -1221,8 +1219,7 @@
                   <button class="settings-nav-item" type="button" data-settings-target="notifications-usage">
                     <span class="settings-nav-icon"><i data-lucide="bell"></i></span>
                     <span class="settings-nav-copy">
-                      <strong>通知与流量统计</strong>
-                      <small>余额与流量提醒、统计保留与 Android 通知</small>
+                      <strong>通知与统计</strong>
                     </span>
                     <span class="settings-nav-meta" id="settings-summary-usage">提醒开启</span>
                     <i class="settings-nav-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
@@ -1230,8 +1227,7 @@
                   <button class="settings-nav-item" type="button" data-settings-target="advanced">
                     <span class="settings-nav-icon"><i data-lucide="database"></i></span>
                     <span class="settings-nav-copy">
-                      <strong>数据、日志与维护</strong>
-                      <small>配置导入导出、日志等级、更新通道与首次引导</small>
+                      <strong>数据与维护</strong>
                     </span>
                     <span class="settings-nav-meta" id="settings-summary-advanced">正式版</span>
                     <i class="settings-nav-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
@@ -1239,8 +1235,7 @@
                   <button class="settings-nav-item" type="button" data-settings-target="about">
                     <span class="settings-nav-icon"><i data-lucide="info"></i></span>
                     <span class="settings-nav-copy">
-                      <strong>关于与更新</strong>
-                      <small>检查更新、当前版本、开源仓库与隐私原则</small>
+                      <strong>关于</strong>
                     </span>
                     <span class="settings-nav-meta" id="settings-summary-about">v0.1.6</span>
                     <i class="settings-nav-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
@@ -1250,229 +1245,239 @@
             </div>
 
             <section class="settings-subpage" data-settings-subpage="appearance" hidden>
-              <div class="settings-group glass-card">
+              <div class="settings-group">
                 <h3>外观</h3>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>界面主题</h4>
-                    <p>Basic 保留项目视觉；WinUI 遵循 Windows 11 Fluent 材质层级。</p>
-                  </div>
-                  <div class="custom-select" id="setting-theme" aria-label="界面主题">
-                    <div class="custom-select-trigger" tabindex="0">
-                      <span>Basic</span>
-                      <i data-lucide="chevron-down"></i>
+                <div class="settings-card glass-card">
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>界面主题</h4>
+                      <p hidden></p>
                     </div>
-                    <div class="custom-select-options">
-                      <div class="custom-option selected" data-value="basic">Basic</div>
-                      <div class="custom-option" data-value="winui">WinUI</div>
-                    </div>
-                  </div>
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>明暗模式</h4>
-                    <p>跟随系统会实时响应设备的深色或浅色外观变化。</p>
-                  </div>
-                  <div class="custom-select" id="setting-color-mode" aria-label="明暗模式">
-                    <div class="custom-select-trigger" tabindex="0">
-                      <span>跟随系统</span>
-                      <i data-lucide="chevron-down"></i>
-                    </div>
-                    <div class="custom-select-options">
-                      <div class="custom-option selected" data-value="system">跟随系统</div>
-                      <div class="custom-option" data-value="dark">深色</div>
-                      <div class="custom-option" data-value="light">浅色</div>
+                    <div class="custom-select" id="setting-theme" aria-label="界面主题">
+                      <div class="custom-select-trigger" tabindex="0">
+                        <span>Basic</span>
+                        <i data-lucide="chevron-down"></i>
+                      </div>
+                      <div class="custom-select-options">
+                        <div class="custom-option selected" data-value="basic">Basic</div>
+                        <div class="custom-option" data-value="winui">WinUI</div>
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>强调色</h4>
-                    <p>应用于活动栏目、主按钮、进度与焦点状态。</p>
-                  </div>
-                  <div class="custom-select appearance-accent-select" id="setting-accent-color" aria-label="强调色">
-                    <div class="custom-select-trigger" tabindex="0">
-                      <span>蓝色</span>
-                      <i data-lucide="chevron-down"></i>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>明暗模式</h4>
+                      <p hidden></p>
                     </div>
-                    <div class="custom-select-options">
-                      <div class="custom-option selected" data-value="blue">蓝色</div>
-                      <div class="custom-option" data-value="violet">紫罗兰</div>
-                      <div class="custom-option" data-value="cyan">青色</div>
-                      <div class="custom-option" data-value="green">绿色</div>
-                      <div class="custom-option" data-value="orange">橙色</div>
-                      <div class="custom-option" data-value="rose">玫红</div>
+                    <div class="custom-select" id="setting-color-mode" aria-label="明暗模式">
+                      <div class="custom-select-trigger" tabindex="0">
+                        <span>跟随系统</span>
+                        <i data-lucide="chevron-down"></i>
+                      </div>
+                      <div class="custom-select-options">
+                        <div class="custom-option selected" data-value="system">跟随系统</div>
+                        <div class="custom-option" data-value="dark">深色</div>
+                        <div class="custom-option" data-value="light">浅色</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>强调色</h4>
+                      <p hidden></p>
+                    </div>
+                    <div class="custom-select appearance-accent-select" id="setting-accent-color" aria-label="强调色">
+                      <div class="custom-select-trigger" tabindex="0">
+                        <span>蓝色</span>
+                        <i data-lucide="chevron-down"></i>
+                      </div>
+                      <div class="custom-select-options">
+                        <div class="custom-option selected" data-value="blue">蓝色</div>
+                        <div class="custom-option" data-value="violet">紫罗兰</div>
+                        <div class="custom-option" data-value="cyan">青色</div>
+                        <div class="custom-option" data-value="green">绿色</div>
+                        <div class="custom-option" data-value="orange">橙色</div>
+                        <div class="custom-option" data-value="rose">玫红</div>
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <div class="settings-group glass-card">
+              <div class="settings-group">
                 <h3>界面与托盘</h3>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>更多控制台选项</h4>
-                    <p>在控制台显示手动选择账号和认证方式的入口</p>
+                <div class="settings-card glass-card">
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>更多控制台选项</h4>
+                      <p>显示手动选号与认证方式</p>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="setting-more-options">
+                      <span class="slider round"></span>
+                    </label>
                   </div>
-                  <label class="switch">
-                    <input type="checkbox" id="setting-more-options">
-                    <span class="slider round"></span>
-                  </label>
-                </div>
-                <div class="setting-item desktop-only">
-                  <div class="setting-info">
-                    <h4>菜单栏与托盘</h4>
-                    <p>选择图标、显示内容和快捷菜单。</p>
+                  <div class="setting-item desktop-only">
+                    <div class="setting-info">
+                      <h4>菜单栏与托盘</h4>
+                    </div>
+                    <button class="btn btn-secondary btn-sm" id="btn-tray-preferences" type="button">自定义</button>
                   </div>
-                  <button class="btn btn-secondary btn-sm" id="btn-tray-preferences" type="button">自定义</button>
-                </div>
-                <div class="setting-item macos-only" style="display: none;">
-                  <div class="setting-info">
-                    <h4>在程序坞显示图标</h4>
-                    <p>关闭后，App将只在右上角菜单栏显示，不占用程序坞</p>
+                  <div class="setting-item macos-only" style="display: none;">
+                    <div class="setting-info">
+                      <h4>在程序坞显示图标</h4>
+                      <p hidden></p>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="setting-macos-dock" checked>
+                      <span class="slider round"></span>
+                    </label>
                   </div>
-                  <label class="switch">
-                    <input type="checkbox" id="setting-macos-dock" checked>
-                    <span class="slider round"></span>
-                  </label>
                 </div>
               </div>
             </section>
 
             <section class="settings-subpage" data-settings-subpage="automation" hidden>
-              <div class="settings-group glass-card">
-                <h3>自动化设置</h3>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>后台自动登录</h4>
-                    <p>当检测到校园网断开时自动进行登录</p>
+              <div class="settings-group">
+                <h3>自动化</h3>
+                <div class="settings-card glass-card">
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>后台自动登录</h4>
+                      <p hidden></p>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="setting-auto-login">
+                      <span class="slider round"></span>
+                    </label>
                   </div>
-                  <label class="switch">
-                    <input type="checkbox" id="setting-auto-login">
-                    <span class="slider round"></span>
-                  </label>
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>Wi-Fi 变更检测</h4>
-                    <p>系统网络事件触发即时检测，接口轮询作为兜底；实际频率随下方自适应设置调整</p>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>Wi-Fi 变更检测</h4>
+                      <p hidden></p>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="setting-wifi-change-detect">
+                      <span class="slider round"></span>
+                    </label>
                   </div>
-                  <label class="switch">
-                    <input type="checkbox" id="setting-wifi-change-detect">
-                    <span class="slider round"></span>
-                  </label>
-                </div>
-                <div class="setting-item" id="setting-autostart-item">
-                  <div class="setting-info">
-                    <h4>开机自启动</h4>
-                    <p>在系统启动时自动后台运行应用（仅桌面端）</p>
+                  <div class="setting-item" id="setting-autostart-item">
+                    <div class="setting-info">
+                      <h4>开机自启动</h4>
+                      <p hidden></p>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="setting-autostart">
+                      <span class="slider round"></span>
+                    </label>
                   </div>
-                  <label class="switch">
-                    <input type="checkbox" id="setting-autostart">
-                    <span class="slider round"></span>
-                  </label>
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>前台自动检测间隔</h4>
-                    <p>应用在屏幕显示时的基础间隔（秒），自适应模式会按网络状态调整</p>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>前台检测间隔（秒）</h4>
+                      <p hidden></p>
+                    </div>
+                    <input type="number" id="setting-check-interval" class="input-inline" min="5" value="15">
                   </div>
-                  <input type="number" id="setting-check-interval" class="input-inline" min="5" value="15">
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>后台自动检测间隔</h4>
-                    <p>应用在后台运行时的基础间隔（秒），稳定联网后可自动延长</p>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>后台检测间隔（秒）</h4>
+                      <p hidden></p>
+                    </div>
+                    <input type="number" id="setting-check-interval-bg" class="input-inline" min="5" value="60">
                   </div>
-                  <input type="number" id="setting-check-interval-bg" class="input-inline" min="5" value="60">
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info"><h4>自适应网络检测</h4><p>稳定时降低后台频率，断网后短暂加快；省电或息屏时减少探测</p></div>
-                  <label class="switch"><input type="checkbox" id="setting-adaptive-network" aria-label="自适应网络检测" checked><span class="slider round"></span></label>
+                  <div class="setting-item">
+                    <div class="setting-info"><h4>自适应网络检测</h4><p>按网络与电量状态动态调整频率</p></div>
+                    <label class="switch"><input type="checkbox" id="setting-adaptive-network" aria-label="自适应网络检测" checked><span class="slider round"></span></label>
+                  </div>
                 </div>
                 <div id="network-schedule-summary" class="diagnostic-panel-message setting-schedule-summary" role="status">等待首次检测后显示实际检测频率</div>
               </div>
 
-              <section class="settings-group glass-card network-adapter-settings">
+              <section class="settings-group network-adapter-settings">
                 <div class="diagnostic-panel-header">
                   <div><h3>认证网卡</h3><p id="network-selection-caption">正在读取网卡…</p></div>
                   <button id="btn-refresh-adapters" class="btn btn-secondary btn-sm" type="button">刷新检测</button>
                 </div>
-                <div id="network-adapter-list" class="network-adapter-list" role="radiogroup" aria-label="认证使用的网卡"></div>
-                <p id="network-adapter-message" role="status" hidden></p>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>认证地址族</h4>
-                    <p>IPv6 单栈会话需等待校园网清理。bjut-sushe 已取得 IPv6 时，宿舍网门户会同时认证两栈。</p>
-                  </div>
-                  <div class="custom-select" id="setting-auth-stack" aria-label="认证地址族">
-                    <div class="custom-select-trigger" tabindex="0"><span>自动</span><i data-lucide="chevron-down"></i></div>
-                    <div class="custom-select-options">
-                      <div class="custom-option selected" data-value="auto">自动</div>
-                      <div class="custom-option" data-value="ipv4">IPv4 单栈</div>
-                      <div class="custom-option" data-value="ipv6">IPv6 单栈</div>
-                      <div class="custom-option" data-value="dual">IPv4 + IPv6 双栈</div>
+                <div class="settings-card glass-card">
+                  <div id="network-adapter-list" class="network-adapter-list" role="radiogroup" aria-label="认证使用的网卡"></div>
+                  <p id="network-adapter-message" role="status" hidden></p>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>认证地址族</h4>
+                    </div>
+                    <div class="custom-select" id="setting-auth-stack" aria-label="认证地址族">
+                      <div class="custom-select-trigger" tabindex="0"><span>自动</span><i data-lucide="chevron-down"></i></div>
+                      <div class="custom-select-options">
+                        <div class="custom-option selected" data-value="auto">自动</div>
+                        <div class="custom-option" data-value="ipv4">IPv4 单栈</div>
+                        <div class="custom-option" data-value="ipv6">IPv6 单栈</div>
+                        <div class="custom-option" data-value="dual">IPv4 + IPv6 双栈</div>
+                      </div>
                     </div>
                   </div>
                 </div>
               </section>
 
-              <div class="settings-group glass-card">
+              <div class="settings-group">
                 <div class="setting-group-heading">
                   <div>
                     <h3>网络配置档案</h3>
-                    <p>按 SSID 或有线环境绑定账号顺序、协议和检测策略</p>
+                    <p hidden></p>
                   </div>
                   <button class="btn btn-primary btn-sm" id="btn-add-network-profile" type="button">添加档案</button>
                 </div>
-                <div id="network-profiles-list" class="network-profiles-list">
-                  <div class="diagnostic-empty">暂无网络档案，将使用全局设置</div>
+                <div class="settings-card glass-card">
+                  <div id="network-profiles-list" class="network-profiles-list">
+                    <div class="diagnostic-empty">暂无网络档案，将使用全局设置</div>
+                  </div>
                 </div>
               </div>
             </section>
 
             <section class="settings-subpage" data-settings-subpage="security" hidden>
-              <div class="settings-group glass-card">
+              <div class="settings-group">
                 <h3>网络与安全</h3>
-                <div class="setting-item setting-item-vpn">
-                  <div class="setting-info">
-                    <h4>VPN 共存兼容等级</h4>
-                    <p>推荐“高兼容”：保留 HTTPS 校验，并将校园网域名固定到已知网关地址</p>
-                  </div>
-                  <div class="custom-select" id="setting-vpn-compatibility" aria-label="VPN 共存兼容等级">
-                    <div class="custom-select-trigger" tabindex="0">
-                      <span>高兼容（HTTPS + 固定地址）</span>
-                      <i data-lucide="chevron-down"></i>
+                <div class="settings-card glass-card">
+                  <div class="setting-item setting-item-vpn">
+                    <div class="setting-info">
+                      <h4>VPN 共存兼容等级</h4>
+                      <p hidden></p>
                     </div>
-                    <div class="custom-select-options">
-                      <div class="custom-option" data-value="minimum">最低兼容（HTTPS + 系统 DNS）</div>
-                      <div class="custom-option" data-value="low">较低兼容（HTTPS + 校园网 DNS）</div>
-                      <div class="custom-option selected" data-value="high">高兼容（HTTPS + 固定地址）</div>
-                      <div class="custom-option" data-value="maximum">最高兼容（HTTP + IP，账密明文传输）</div>
+                    <div class="custom-select" id="setting-vpn-compatibility" aria-label="VPN 共存兼容等级">
+                      <div class="custom-select-trigger" tabindex="0">
+                        <span>高兼容（HTTPS + 固定地址）</span>
+                        <i data-lucide="chevron-down"></i>
+                      </div>
+                      <div class="custom-select-options">
+                        <div class="custom-option" data-value="minimum">最低兼容（HTTPS + 系统 DNS）</div>
+                        <div class="custom-option" data-value="low">较低兼容（HTTPS + 校园网 DNS）</div>
+                        <div class="custom-option selected" data-value="high">高兼容（HTTPS + 固定地址）</div>
+                        <div class="custom-option" data-value="maximum">最高兼容（HTTP + IP，账密明文传输）</div>
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>受信任的 WiFi (白名单)</h4>
-                    <p>在此列表中的网络将跳过安全提示</p>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>Wi-Fi 白名单</h4>
+                      <p hidden></p>
+                    </div>
+                    <button class="btn btn-secondary btn-sm" id="btn-manage-whitelist" type="button">管理</button>
                   </div>
-                  <button class="btn btn-secondary btn-sm" id="btn-manage-whitelist" type="button">管理</button>
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>不信任的 WiFi (黑名单)</h4>
-                    <p>在此列表中的网络将被拒绝登录</p>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>Wi-Fi 黑名单</h4>
+                      <p hidden></p>
+                    </div>
+                    <button class="btn btn-secondary btn-sm" id="btn-manage-blacklist" type="button">管理</button>
                   </div>
-                  <button class="btn btn-secondary btn-sm" id="btn-manage-blacklist" type="button">管理</button>
                 </div>
               </div>
 
-              <div class="settings-group glass-card" id="permission-health-group">
+              <div class="settings-group" id="permission-health-group">
                 <div class="setting-group-heading">
                   <div>
-                    <h3>权限健康中心</h3>
-                    <p>集中检查网络识别、后台运行、通知与应用更新所需权限</p>
+                    <h3>权限健康</h3>
+                    <p hidden></p>
                   </div>
                   <div class="setting-group-actions">
                     <button class="btn btn-secondary btn-sm permission-health-toggle" id="btn-toggle-permissions" type="button" aria-expanded="true" aria-controls="permission-health-list">
@@ -1482,112 +1487,120 @@
                     <button class="btn btn-secondary btn-sm" id="btn-refresh-permissions" type="button">重新检查</button>
                   </div>
                 </div>
-                <div id="permission-health-summary" class="permission-health-summary">正在检查系统权限…</div>
-                <div id="permission-health-list" class="permission-health-list" aria-hidden="false"></div>
+                <div class="settings-card glass-card">
+                  <div id="permission-health-summary" class="permission-health-summary">正在检查系统权限…</div>
+                  <div id="permission-health-list" class="permission-health-list" aria-hidden="false"></div>
+                </div>
               </div>
             </section>
 
             <section class="settings-subpage" data-settings-subpage="notifications-usage" hidden>
-              <div class="settings-group glass-card android-only android-notification-settings">
+              <div class="settings-group android-only android-notification-settings">
                 <h3>Android 通知</h3>
-                <div class="setting-item setting-item-notification-mode">
-                  <div class="setting-info">
-                    <h4>通知方式</h4>
-                    <p id="android-notification-mode-description">常驻通知同时显示后台检测与自动登录状态</p>
-                  </div>
-                  <div class="custom-select" id="setting-android-notification-mode" aria-label="Android 通知方式">
-                    <div class="custom-select-trigger" tabindex="0">
-                      <span>保活与信息共存</span>
-                      <i data-lucide="chevron-down"></i>
+                <div class="settings-card glass-card">
+                  <div class="setting-item setting-item-notification-mode">
+                    <div class="setting-info">
+                      <h4>通知方式</h4>
+                      <p id="android-notification-mode-description">常驻通知同步显示检测与登录状态</p>
                     </div>
-                    <div class="custom-select-options">
-                      <div class="custom-option selected" data-value="combined">保活与信息共存</div>
-                      <div class="custom-option" data-value="separate">保活与信息分离（静态常驻）</div>
+                    <div class="custom-select" id="setting-android-notification-mode" aria-label="Android 通知方式">
+                      <div class="custom-select-trigger" tabindex="0">
+                        <span>保活与信息共存</span>
+                        <i data-lucide="chevron-down"></i>
+                      </div>
+                      <div class="custom-select-options">
+                        <div class="custom-option selected" data-value="combined">保活与信息共存</div>
+                        <div class="custom-option" data-value="separate">保活与信息分离（静态常驻）</div>
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div class="notification-category-note">以下类别可分别关闭；分离模式下，启用的类别会作为可清除通知单独发送。</div>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>网络状态</h4>
-                    <p>联网、离线、移动数据及校园网待认证状态</p>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>网络状态</h4>
+                      <p hidden></p>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="setting-android-notify-network-status" checked>
+                      <span class="slider round"></span>
+                    </label>
                   </div>
-                  <label class="switch">
-                    <input type="checkbox" id="setting-android-notify-network-status" checked>
-                    <span class="slider round"></span>
-                  </label>
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>自动登录结果</h4>
-                    <p>登录成功、失败、安全阻止及没有可用账号</p>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>自动登录结果</h4>
+                      <p hidden></p>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="setting-android-notify-login-results" checked>
+                      <span class="slider round"></span>
+                    </label>
                   </div>
-                  <label class="switch">
-                    <input type="checkbox" id="setting-android-notify-login-results" checked>
-                    <span class="slider round"></span>
-                  </label>
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>余额与流量提醒</h4>
-                    <p>余额或剩余套餐流量低于提醒线</p>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>余额与流量提醒</h4>
+                      <p hidden></p>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="setting-android-notify-usage-alerts" checked>
+                      <span class="slider round"></span>
+                    </label>
                   </div>
-                  <label class="switch">
-                    <input type="checkbox" id="setting-android-notify-usage-alerts" checked>
-                    <span class="slider round"></span>
-                  </label>
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>后台异常</h4>
-                    <p>后台检测服务异常退出或中断时通知</p>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>后台异常</h4>
+                      <p hidden></p>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="setting-android-notify-background-errors" checked>
+                      <span class="slider round"></span>
+                    </label>
                   </div>
-                  <label class="switch">
-                    <input type="checkbox" id="setting-android-notify-background-errors" checked>
-                    <span class="slider round"></span>
-                  </label>
+                </div>
+                <div class="notification-category-note">分离模式下各分类作为独立通知发送。</div>
+              </div>
+
+              <div class="settings-group">
+                <h3>用量提醒</h3>
+                <div class="settings-card glass-card">
+                  <div class="setting-item usage-alert-master-setting">
+                    <div class="setting-info">
+                      <h4>启用用量提醒</h4>
+                      <p hidden></p>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="setting-usage-alerts" checked>
+                      <span class="slider round"></span>
+                    </label>
+                  </div>
+                  <div class="setting-item">
+                    <div class="setting-info"><h4>余额提醒线（元）</h4><p hidden></p></div>
+                    <input type="number" id="setting-balance-threshold" class="input-inline" min="0" step="1" value="10">
+                  </div>
+                  <div class="setting-item">
+                    <div class="setting-info"><h4>流量提醒线（GB）</h4><p hidden></p></div>
+                    <input type="number" id="setting-flow-threshold" class="input-inline" min="0" step="1" value="5">
+                  </div>
                 </div>
               </div>
 
-              <div class="settings-group glass-card">
-                <h3>流量与余额提醒</h3>
-                <div class="setting-item usage-alert-master-setting">
-                  <div class="setting-info">
-                    <h4>启用用量提醒</h4>
-                    <p>余额、流量不足时提醒；月末核对下月套餐费用</p>
-                  </div>
-                  <label class="switch">
-                    <input type="checkbox" id="setting-usage-alerts" checked>
-                    <span class="slider round"></span>
-                  </label>
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info"><h4>余额提醒线</h4><p>单位：元</p></div>
-                  <input type="number" id="setting-balance-threshold" class="input-inline" min="0" step="1" value="10">
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info"><h4>流量提醒线</h4><p>单位：GB</p></div>
-                  <input type="number" id="setting-flow-threshold" class="input-inline" min="0" step="1" value="5">
-                </div>
-              </div>
-
-              <div class="settings-group glass-card">
+              <div class="settings-group">
                 <h3>设备流量统计</h3>
-                <div class="setting-item"><div class="setting-info"><h4>优先使用余量充足的账号</h4><p>开启流量统计后优先使用剩余流量多的账号；已单独指定的顺序优先。</p></div><label class="switch"><input id="setting-prefer-flow" type="checkbox"><span class="slider round"></span></label></div>
-                <div class="setting-item"><div class="setting-info"><h4>设备流量统计</h4><p>开启后每分钟记录计费流量并绘制曲线。Android 在前台更新。</p></div><label class="switch"><input id="setting-traffic-monitor" type="checkbox"><span class="slider round"></span></label></div>
-                <div class="setting-item"><div class="setting-info"><h4>流量统计范围</h4></div><div class="traffic-scope"><label><input type="radio" name="setting-traffic-scope" value="local" checked>仅本机设备</label><label><input type="radio" name="setting-traffic-scope" value="all">全部在线设备</label></div></div>
-                <div class="traffic-retention-controls">
-                  <label>分钟明细保留（小时）<input type="number" min="1" max="8760" step="1" data-usage-retention="minuteHours" aria-label="分钟明细保留（小时）"></label>
-                  <label>小时汇总保留（天）<input type="number" min="1" max="3660" step="1" data-usage-retention="hourDays" aria-label="小时汇总保留（天）"></label>
-                  <label>每日汇总保留（天）<input type="number" min="1" max="36600" step="1" data-usage-retention="dayDays" aria-label="每日汇总保留（天）"></label>
-                  <label>统计存储上限（MB）<input type="number" min="1" max="128" step="1" data-usage-retention="storageMb" aria-label="统计存储上限（MB）"></label>
+                <div class="settings-card glass-card">
+                  <div class="setting-item"><div class="setting-info"><h4>优先使用余量充足账号</h4></div><label class="switch"><input id="setting-prefer-flow" type="checkbox"><span class="slider round"></span></label></div>
+                  <div class="setting-item"><div class="setting-info"><h4>设备流量统计</h4></div><label class="switch"><input id="setting-traffic-monitor" type="checkbox"><span class="slider round"></span></label></div>
+                  <div class="setting-item"><div class="setting-info"><h4>流量统计范围</h4></div><div class="traffic-scope"><label><input type="radio" name="setting-traffic-scope" value="local" checked>仅本机设备</label><label><input type="radio" name="setting-traffic-scope" value="all">全部在线设备</label></div></div>
+                  <div class="traffic-retention-controls">
+                    <label>分钟明细保留（小时）<input type="number" min="1" max="8760" step="1" data-usage-retention="minuteHours" aria-label="分钟明细保留（小时）"></label>
+                    <label>小时汇总保留（天）<input type="number" min="1" max="3660" step="1" data-usage-retention="hourDays" aria-label="小时汇总保留（天）"></label>
+                    <label>每日汇总保留（天）<input type="number" min="1" max="36600" step="1" data-usage-retention="dayDays" aria-label="每日汇总保留（天）"></label>
+                    <label>统计存储上限（MB）<input type="number" min="1" max="128" step="1" data-usage-retention="storageMb" aria-label="统计存储上限（MB）"></label>
+                  </div>
                 </div>
                 <p id="usage-storage-estimate" class="traffic-note"></p>
               </div>
             </section>
 
             <section class="settings-subpage" data-settings-subpage="router" hidden>
-              <section id="router-control" class="settings-group glass-card router-control">
+              <section id="router-control" class="settings-group router-control">
                 <div class="setting-group-heading">
                   <div>
                     <h3>路由协作</h3>
@@ -1600,83 +1613,88 @@
                     <button id="btn-router-forget-password" class="btn btn-secondary btn-sm" type="button" hidden>忘记路由密码</button>
                   </div>
                 </div>
-                <form id="router-settings-form" class="router-settings-form" hidden>
-                  <div id="router-service-common" class="router-settings-list"></div>
-                  <details id="router-service-advanced" class="router-settings-advanced">
-                    <summary><span>更多设置与上游</span><i class="disclosure-chevron" data-lucide="chevron-down" aria-hidden="true"></i></summary>
-                    <div id="router-service-more" class="router-settings-list"></div>
-                    <h4 class="router-settings-subheading">上游接口</h4>
-                    <div id="router-configured-uplinks"></div>
-                  </details>
-                  <div class="router-settings-footer">
-                    <p id="router-settings-message" role="status"></p>
-                    <button id="btn-router-settings-save" class="btn btn-primary btn-sm" type="submit">保存设置</button>
-                  </div>
-                </form>
+                <div class="settings-card glass-card">
+                  <form id="router-settings-form" class="router-settings-form" hidden>
+                    <div id="router-service-common" class="router-settings-list"></div>
+                    <details id="router-service-advanced" class="router-settings-advanced">
+                      <summary><span>更多设置与上游</span><i class="disclosure-chevron" data-lucide="chevron-down" aria-hidden="true"></i></summary>
+                      <div id="router-service-more" class="router-settings-list"></div>
+                      <h4 class="router-settings-subheading">上游接口</h4>
+                      <div id="router-configured-uplinks"></div>
+                    </details>
+                    <div class="router-settings-footer">
+                      <p id="router-settings-message" role="status"></p>
+                      <button id="btn-router-settings-save" class="btn btn-primary btn-sm" type="submit">保存设置</button>
+                    </div>
+                  </form>
+                </div>
               </section>
             </section>
 
             <section class="settings-subpage" data-settings-subpage="advanced" hidden>
-              <div class="settings-group glass-card">
+              <div class="settings-group">
                 <h3>数据与维护</h3>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>配置导入/导出</h4>
-                    <p>通过剪贴板或二维码备份、迁移设置和账号。</p>
-                  </div>
-                  <div class="config-transfer-actions">
-                    <button class="btn btn-secondary btn-sm" id="btn-import-config" type="button">导入</button>
-                    <button class="btn btn-secondary btn-sm" id="btn-export-config" type="button">导出</button>
-                  </div>
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>更新通道</h4>
-                    <p>选择您想接收的更新版本类型</p>
-                  </div>
-                  <div class="custom-select" id="setting-update-channel">
-                    <div class="custom-select-trigger">
-                      <span>正式版 (Release)</span>
-                      <i data-lucide="chevron-down"></i>
+                <div class="settings-card glass-card">
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>配置导入/导出</h4>
+                      <p hidden></p>
                     </div>
-                    <div class="custom-select-options">
-                      <div class="custom-option selected" data-value="release">正式版 (Release)</div>
-                      <div class="custom-option" data-value="prerelease">预览版 (Pre-release)</div>
+                    <div class="config-transfer-actions">
+                      <button class="btn btn-secondary btn-sm" id="btn-import-config" type="button">导入</button>
+                      <button class="btn btn-secondary btn-sm" id="btn-export-config" type="button">导出</button>
                     </div>
                   </div>
-                </div>
-                <div class="setting-item">
-                  <div class="setting-info">
-                    <h4>日志详细等级</h4>
-                    <p>控制“运行日志”页面记录的日志级别</p>
-                  </div>
-                  <div class="custom-select" id="setting-log-level">
-                    <div class="custom-select-trigger">
-                      <span>信息</span>
-                      <i data-lucide="chevron-down"></i>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>更新通道</h4>
+                      <p hidden></p>
                     </div>
-                    <div class="custom-select-options"></div>
+                    <div class="custom-select" id="setting-update-channel">
+                      <div class="custom-select-trigger">
+                        <span>正式版 (Release)</span>
+                        <i data-lucide="chevron-down"></i>
+                      </div>
+                      <div class="custom-select-options">
+                        <div class="custom-option selected" data-value="release">正式版 (Release)</div>
+                        <div class="custom-option" data-value="prerelease">预览版 (Pre-release)</div>
+                      </div>
+                    </div>
                   </div>
-                </div>
-                <div class="setting-item"><div class="setting-info"><h4>首次使用引导</h4><p>查看账号、网络与后台运行的设置步骤。</p></div><button class="btn btn-secondary btn-sm" id="btn-onboarding" type="button">重新查看</button></div>
-                <div class="setting-item" id="setting-quit-item">
-                  <div class="setting-info">
-                    <h4>退出应用</h4>
-                    <p>彻底关闭应用并停止后台网络检测与保活服务</p>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>日志详细等级</h4>
+                      <p hidden></p>
+                    </div>
+                    <div class="custom-select" id="setting-log-level">
+                      <div class="custom-select-trigger">
+                        <span>信息</span>
+                        <i data-lucide="chevron-down"></i>
+                      </div>
+                      <div class="custom-select-options"></div>
+                    </div>
                   </div>
-                  <button class="btn btn-danger btn-sm" id="btn-quit-app" type="button">退出</button>
+                  <div class="setting-item"><div class="setting-info"><h4>首次使用引导</h4></div><button class="btn btn-secondary btn-sm" id="btn-onboarding" type="button">重新查看</button></div>
+                  <div class="setting-item" id="setting-quit-item">
+                    <div class="setting-info">
+                      <h4>退出应用</h4>
+                      <p hidden></p>
+                    </div>
+                    <button class="btn btn-danger btn-sm" id="btn-quit-app" type="button">退出</button>
+                  </div>
                 </div>
               </div>
             </section>
 
             <section class="settings-subpage" data-settings-subpage="about" hidden>
               <div id="settings-about" class="settings-group glass-card settings-about-card">
+                <h3 class="settings-about-section-title">应用信息</h3>
                 <div class="settings-about-header">
                   <div class="settings-about-logo" aria-hidden="true"></div>
                   <div>
                     <p class="settings-about-eyebrow">关于</p>
                     <h3>BJUT Auto Login</h3>
-                    <p>面向北京工业大学校园网的本地自动登录、网络诊断与计费服务助手。</p>
+                    <p>北京工业大学校园网自动登录与计费助手</p>
                   </div>
                 </div>
                 <div class="settings-about-meta">
@@ -1684,16 +1702,16 @@
                     <span>当前版本</span><strong id="app-version">v0.1.6</strong>
                     <small>编译时间 <time id="app-build-time">—</time></small>
                   </div>
-                  <div><span>数据原则</span><strong>账号凭据仅保存在本机安全存储</strong></div>
-                  <div><span>项目性质</span><strong>开源第三方工具，非学校官方应用</strong></div>
+                  <div><span>数据原则</span><strong>凭据仅加密存本机</strong></div>
+                  <div><span>项目性质</span><strong>开源第三方工具</strong></div>
                 </div>
                 <div class="settings-about-actions">
                   <button class="btn btn-primary btn-sm" id="btn-check-update" type="button"><i data-lucide="refresh-cw"></i><span>检查更新</span></button>
-                  <button class="btn btn-secondary btn-sm" id="btn-redownload-package" type="button"><i data-lucide="download"></i><span>重新下载完整包</span></button>
-                  <button class="btn btn-secondary btn-sm" id="btn-open-project-home" type="button"><i data-lucide="external-link"></i> 开源仓库</button>
-                  <button class="btn btn-secondary btn-sm" id="btn-open-project-license" type="button"><i data-lucide="file-text"></i> 开源许可</button>
+                  <button class="btn btn-secondary btn-sm" id="btn-redownload-package" type="button"><i data-lucide="download"></i><span>重新下载完整包</span><i class="settings-about-chevron" data-lucide="chevron-right" aria-hidden="true"></i></button>
+                  <button class="btn btn-secondary btn-sm" id="btn-open-project-home" type="button"><i data-lucide="external-link"></i><span>开源仓库</span><i class="settings-about-chevron" data-lucide="chevron-right" aria-hidden="true"></i></button>
+                  <button class="btn btn-secondary btn-sm" id="btn-open-project-license" type="button"><i data-lucide="file-text"></i><span>开源许可</span><i class="settings-about-chevron" data-lucide="chevron-right" aria-hidden="true"></i></button>
                 </div>
-                <p class="settings-about-note">应用连接校园网认证、计费、校园服务、GitHub 更新及你配置的路由器；敏感字段不会写入运行日志。</p>
+                <p class="settings-about-note">仅连接校园网、计费系统、GitHub 更新及本地路由器；敏感字段不写入日志。</p>
               </div>
             </section>
           </div>

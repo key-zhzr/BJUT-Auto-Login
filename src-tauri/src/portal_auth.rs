@@ -869,7 +869,9 @@ fn probe_body_matches(login_type: &LoginType, url: &str, body: &str) -> bool {
     let normalized = body.to_ascii_lowercase();
     let rules = network_rules::current();
     let has_signature = |groups: &[Vec<String>]| {
-        groups.iter().any(|group| group.iter().all(|term| normalized.contains(term)))
+        groups
+            .iter()
+            .any(|group| group.iter().all(|term| normalized.contains(term)))
     };
     match login_type {
         LoginType::Type1 if url.contains("/page/loadConfig") => {

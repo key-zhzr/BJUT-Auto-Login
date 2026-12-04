@@ -9,7 +9,7 @@
 mod imp {
     use std::ffi::c_void;
     use std::ptr::{null_mut, NonNull};
-    use windows::core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface};
+    use windows::core::{IUnknown, IUnknown_Vtbl, Interface, GUID, HRESULT};
 
     // Exact COM interface GUIDs from Microsoft.Web.WebView2.Core (verified against webview2-com-sys 0.38.2).
     const IID_ICOREWEBVIEW2_SETTINGS3: GUID =
@@ -151,7 +151,8 @@ mod imp {
             // thread. Every COM out-pointer returned from `CoreWebView2` / `Settings` / `QueryInterface`
             // is AddRef'd by WebView2 and immediately wrapped in `IUnknown::from_raw` for RAII release.
             unsafe {
-                let controller_vtbl = &**(raw_controller as *const *const CoreWebView2ControllerVtbl);
+                let controller_vtbl =
+                    &**(raw_controller as *const *const CoreWebView2ControllerVtbl);
                 let _ = (controller_vtbl.set_zoom_factor)(raw_controller, 1.0);
 
                 let mut raw_webview = null_mut();
@@ -191,10 +192,8 @@ mod imp {
                     #[cfg(not(debug_assertions))]
                     {
                         let vtbl = vtable_of::<CoreWebView2Settings3Vtbl>(&settings3);
-                        let _ = (vtbl.set_are_browser_accelerator_keys_enabled)(
-                            settings3.as_raw(),
-                            0,
-                        );
+                        let _ =
+                            (vtbl.set_are_browser_accelerator_keys_enabled)(settings3.as_raw(), 0);
                     }
                     let _ = settings3;
                 }
@@ -230,7 +229,10 @@ pub fn configure_main_webview(window: &tauri::WebviewWindow) {
         imp::configure(window);
     }
 
-    #[cfg(all(not(target_os = "windows"), not(any(target_os = "android", target_os = "ios"))))]
+    #[cfg(all(
+        not(target_os = "windows"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
     {
         let _ = window.set_zoom(1.0);
     }
@@ -256,6 +258,6 @@ mod tests {
 
     #[test]
     fn hardening_module_builds_cleanly() {
-        assert!(true);
+        let _configure: fn(&tauri::WebviewWindow) = super::configure_main_webview;
     }
 }

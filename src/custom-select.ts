@@ -251,7 +251,7 @@ export class CustomSelect {
     }
     this.optionsContainer.hidden = true;
     this.optionsContainer.inert = true;
-    this.optionsContainer.classList.remove('can-scroll-up', 'can-scroll-down');
+    this.optionsContainer.classList.remove('can-scroll-up', 'can-scroll-down', 'is-scrollable');
     const style = this.optionsContainer.style;
     style.top = '';
     style.bottom = '';
@@ -260,6 +260,8 @@ export class CustomSelect {
     style.maxHeight = '';
     style.overflowY = '';
     style.touchAction = '';
+    style.removeProperty('--menu-pad-right-rest');
+    style.removeProperty('--menu-pad-right-morph');
     this.isScrollableList = false;
     this.layoutMetrics = null;
     this.openedInBasic = false;
@@ -300,6 +302,7 @@ export class CustomSelect {
       const isScrollable = fullBorderBoxH > effectiveMaxH + 1;
       this.isScrollableList = isScrollable;
       style.overflowY = isScrollable ? 'auto' : 'hidden';
+      this.optionsContainer.classList.toggle('is-scrollable', isScrollable);
 
       const maxWidth = Math.max(120, width - pad * 2);
       const menuWidth = Math.min(trigger.width, maxWidth);
@@ -322,6 +325,18 @@ export class CustomSelect {
         style.top = `${Math.round(menuTop - trigger.top)}px`;
         style.bottom = 'auto';
       }
+      if (!this.element.classList.contains('is-morphing')) {
+        const borderX = (Number.parseFloat(cs.borderLeftWidth) || 0) + (Number.parseFloat(cs.borderRightWidth) || 0);
+        const scrollbarW = isScrollable
+          ? Math.max(0, Math.round(this.optionsContainer.offsetWidth - this.optionsContainer.clientWidth - borderX))
+          : 0;
+        const basePadRight = Math.max(0, Math.round(Number.parseFloat(cs.paddingLeft) || 8));
+        const minGap = 4;
+        const restPadRight = isScrollable ? Math.max(minGap, basePadRight - scrollbarW) : basePadRight;
+        const morphPadRight = isScrollable ? restPadRight + scrollbarW : basePadRight;
+        style.setProperty('--menu-pad-right-rest', `${restPadRight}px`);
+        style.setProperty('--menu-pad-right-morph', `${morphPadRight}px`);
+      }
       this.layoutMetrics = {
         cardLeft: menuLeft,
         cardTop: menuTop,
@@ -343,6 +358,9 @@ export class CustomSelect {
 
     this.element.classList.remove('covers-anchor');
     style.overflowY = '';
+    this.optionsContainer.classList.remove('is-scrollable');
+    style.removeProperty('--menu-pad-right-rest');
+    style.removeProperty('--menu-pad-right-morph');
     this.isScrollableList = false;
     const maxMenuHeight = 220;
     const below = Math.max(0, bottom - trigger.bottom - 12);
@@ -352,7 +370,9 @@ export class CustomSelect {
     const available = opensUp ? above : below;
     if (!available) return false;
     this.element.classList.toggle('opens-up', opensUp);
-    style.maxHeight = `${Math.min(maxMenuHeight, available)}px`;
+    const effectiveMaxH = Math.min(maxMenuHeight, available);
+    style.maxHeight = `${effectiveMaxH}px`;
+    this.optionsContainer.classList.toggle('is-scrollable', this.optionsContainer.scrollHeight > effectiveMaxH + 1);
     if (this.usePopover()) {
       const menuWidth = Math.min(trigger.width, width);
       const gap = document.documentElement.dataset.theme === 'apple27' ? 6 : document.documentElement.dataset.theme === 'winui' ? 4 : 5;

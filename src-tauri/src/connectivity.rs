@@ -436,7 +436,8 @@ pub(crate) fn observe(
             // Cancelling the run drops its in-flight read-only HTTP requests.
             crate::network_rules::with_rules(rules, async {
                 let _ = futures_util::future::select(Box::pin(work), Box::pin(cancelled)).await;
-            }).await;
+            })
+            .await;
         });
     }
     Observation { receiver }

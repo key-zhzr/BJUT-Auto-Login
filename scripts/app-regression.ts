@@ -98,8 +98,9 @@ const bundlePolls=new Map<string,number>();
 let savedRouterInfo:any=fixtureOptions.has('saved')?{address:'https://192.0.2.1',username:'root',certificate:'synthetic-pem',allowHttp:false}:null,routerFailures=0;
 function usageFixture(enabled:boolean,scope:string) {
   const at=Math.floor(Date.now()/60000)*60;
+  const today=at-(at+28800)%86400;
   const channels=[{account:'25000001',device:'a',interfaceId:'en7',interfaceName:'USB LAN (en7)',local:true},{account:'25000001',device:'b',interfaceId:'en0',interfaceName:'Wi-Fi (en0)',local:true},{account:'25000001',device:'c',interfaceId:'device:other',interfaceName:'其他设备 AA:BB:CC:00:11:22',local:false}];
-  return {enabled,scope,accounts:[{account:'25000001',updatedAt:at,devices:channels.filter(c=>scope==='all'||c.local).map((c,i)=>({...c,ip:`192.0.2.${20+i}`,usedFlowMb:'1234.5'}))}],history:[],switches:[{at:at-45*60,interfaceId:'en7',interfaceName:'USB LAN (en7)',from:'25000002',to:'25000001',reason:'自动轮换：原账号流量耗尽'}],series:channels.filter(c=>scope==='all'||c.local).flatMap((c,i)=>Array.from({length:90},(_,j)=>({...c,at:at-(89-j)*60,resolution:60,usedMb:Math.max(0,(Math.sin(j/8)+.5)*(i+1)*3+(j>55?j%9:0)),sampledSeconds:60})).filter((_,j)=>j!==52&&j!==53).concat([{...c,at:at-at%86400,resolution:86400,usedMb:(i+1)*1024,sampledSeconds:3600}]))};
+  return {enabled,scope,accounts:[{account:'25000001',updatedAt:at,devices:channels.filter(c=>scope==='all'||c.local).map((c,i)=>({...c,ip:`192.0.2.${20+i}`,usedFlowMb:'1234.5'}))}],history:[],switches:[{at:at-45*60,interfaceId:'en7',interfaceName:'USB LAN (en7)',from:'25000002',to:'25000001',reason:'自动轮换：原账号流量耗尽'}],series:channels.filter(c=>scope==='all'||c.local).flatMap((c,i)=>Array.from({length:90},(_,j)=>({...c,at:at-(89-j)*60,resolution:60,usedMb:Math.max(0,(Math.sin(j/8)+.5)*(i+1)*3+(j>55?j%9:0)),sampledSeconds:60})).filter((_,j)=>j!==52&&j!==53).concat([{...c,at:today,resolution:86400,usedMb:(i+1)*1024,sampledSeconds:3600}]))};
 }
 let routerTrafficEnabled=false,routerTrafficScope='local';
 mockIPC(async (cmd, payload: any = {}) => {
@@ -431,7 +432,9 @@ button.addEventListener('click',async()=>{
     qrClose.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await wait(()=>!document.querySelector('.config-qr-overlay'));
     note('通过：备份弹窗、3 位密码、按范围导出与二维码解码');
-    click('#btn-settings-back');
+    if (!document.getElementById('btn-settings-back')?.hidden) {
+      click('#btn-settings-back');
+    }
     click('[data-settings-target="router"]');
     click('#btn-router-manual-connect');
     assert(!document.getElementById('router-connect-modal')!.classList.contains('hidden'),'手动连接弹窗未出现');

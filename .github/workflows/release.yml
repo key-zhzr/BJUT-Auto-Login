@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - 'v*'
+      - '!v*-pre.*'
+      - '!v*.pre.*'
   workflow_dispatch:
     inputs:
       macos:

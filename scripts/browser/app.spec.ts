@@ -178,7 +178,7 @@ test('first-use guide and tray settings keep reversible drafts',async({page})=>{
   await expect(page.locator('#onboarding-dialog h4')).toHaveText('选择连接方式');
   await page.keyboard.press('Escape');
   await expect(page.locator('#onboarding-dialog')).toHaveCount(0);
-  await page.locator('#btn-settings-back').click();
+  await expect(page.locator('#btn-settings-back')).toBeHidden();
   await page.locator('[data-settings-target=appearance]').click();
   await page.locator('#btn-tray-preferences').click();
   await expect(page.locator('#tray-preferences-dialog')).toBeVisible();
@@ -204,6 +204,7 @@ for(const [platform,width,height] of [['macos',1280,900],['android',390,844]] as
     await page.locator('#usage-confirm-dialog').getByRole('button',{name:'开启统计',exact:true}).click();
     await expect(page.locator('#usage-confirm-dialog')).toHaveCount(0);
     await expect(panel.locator('.traffic-line')).toHaveCount(1);
+    await expect(panel.getByRole('combobox',{name:'流量显示',exact:true})).toContainText('当月累计');
     await expect(panel.locator('.traffic-gap')).toHaveCount(1);
     await panel.locator('.traffic-plot').scrollIntoViewIfNeeded();
     const marker=await panel.locator('.traffic-switch').boundingBox();
@@ -243,13 +244,35 @@ for(const [platform,width,height] of [['macos',1280,900],['android',390,844]] as
     await page.keyboard.press('Escape');
     await choose('流量显示','monthly');
     await expect(panel.getByRole('combobox',{name:'流量显示',exact:true})).toContainText('当月累计');
+    const range = panel.getByRole('combobox',{name:'时间范围',exact:true});
+    for (const [value, label] of [['today','今日'],['thisWeek','本周'],['thisMonth','本月']] as const) {
+      await choose('时间范围',value);
+      await expect(range).toContainText(label);
+      await expect(panel.getByLabel('开始时间',{exact:true})).toBeHidden();
+    }
+    await choose('统计尺度','hour');
+    await expect(range).toContainText('本月');
+    await choose('统计尺度','minute');
+    await choose('时间范围','21600');
     await choose('时间范围','custom');
-    await expect(panel.getByLabel('开始时间',{exact:true})).toBeVisible();
-    const beforeZoom=await panel.getByLabel('开始时间',{exact:true}).inputValue();
+    const start = panel.getByLabel('开始时间',{exact:true}), end = panel.getByLabel('结束时间',{exact:true});
+    await expect(start).toBeVisible();
+    const rangeBeforeZoom = [await start.inputValue(), await end.inputValue()];
     await panel.locator('.traffic-plot').scrollIntoViewIfNeeded();
-    const plot=await panel.locator('.traffic-plot').boundingBox();
-    await page.mouse.move(plot!.x+plot!.width*.6,plot!.y+plot!.height*.5);await page.mouse.wheel(0,-500);
-    await expect(panel.getByLabel('开始时间',{exact:true})).not.toHaveValue(beforeZoom);
+    const plot=await panel.locator('.traffic-plot').boundingBox(), labels=panel.locator('.traffic-plot text.traffic-axis[y="263"]');
+    const fullLabels=await labels.allTextContents();
+    await page.mouse.move(plot!.x+plot!.width*.6,plot!.y+plot!.height*.5);
+    await page.mouse.wheel(0,-500);
+    await expect(labels.first()).not.toHaveText(fullLabels[0]);
+    await expect(start).toHaveValue(rangeBeforeZoom[0]);
+    await expect(end).toHaveValue(rangeBeforeZoom[1]);
+    await page.mouse.wheel(0,1200);
+    await expect(labels).toHaveText(fullLabels);
+    await page.mouse.wheel(0,-500);
+    await expect(labels.first()).not.toHaveText(fullLabels[0]);
+    await page.mouse.move(plot!.x+plot!.width*.6,plot!.y>1?plot!.y-1:plot!.y+plot!.height+1);
+    await expect(labels).toHaveText(fullLabels);
+    await expect(range).toContainText('自选时间');
     await choose('统计尺度','month');
     await expect(panel.locator('.traffic-line')).toHaveCount(1);
     await expect(panel.locator('.traffic-content')).toContainText('2.00 GB');
@@ -663,7 +686,6 @@ test('windows caption glyphs, 2-tier desktop layout, auto-only scroll anchor, on
   expect(Math.abs(dragStability.cardLeftAfter - cardLeftBefore)).toBeLessThan(1);
 
   // Item 5 & Item 6: Redesigned interactive page-jumping + spotlight + arrow onboarding guide
-  await page.locator('#btn-settings-back').click();
   await page.locator('[data-settings-target=advanced]').click();
   await page.locator('#btn-onboarding').click();
   const inspectOnboardingStep = async (expectedPage: string, expectedTitle: string, expectedSubpage?: string) => {
@@ -1153,9 +1175,15 @@ test('liquid glass docks refract the live backdrop and follow drag gestures', as
     const a = lens.getBoundingClientRect();
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     const b = lens.getBoundingClientRect();
+    const lensMat = new DOMMatrixReadOnly(getComputedStyle(lens).transform);
     const lensOpacity = Number(getComputedStyle(lens).opacity);
     const glowOpacity = Number(getComputedStyle(glowEl).opacity);
-    return lensOpacity >= 0.99 && glowOpacity > 0.9 && Math.abs(b.width - a.width) < 0.15 && Math.abs(b.height - a.height) < 0.15;
+    return lensOpacity >= 0.99
+      && glowOpacity > 0.9
+      && Math.abs(lensMat.a - 1) < 0.004
+      && Math.abs(lensMat.d - 1) < 0.004
+      && Math.abs(b.width - a.width) < 0.08
+      && Math.abs(b.height - a.height) < 0.08;
   })).toBe(true);
   const pressProps = await dock.evaluate(nav => {
     const lens = nav.querySelector('.nav-liquid-droplet')!;
@@ -1664,20 +1692,32 @@ test('winui native navigation, settings cards, breadcrumb bar & basic flclash dr
   });
 
   await page.locator('[data-target="settings"]').first().click();
+  await expect(page.locator('#settings-home')).toBeVisible();
+  await expect(page.locator('#btn-settings-back')).toBeHidden();
   await page.locator('[data-settings-target="appearance"]').click();
   const winuiSettingsMetrics = await page.evaluate(() => {
     const headerCopy = document.querySelector<HTMLElement>('#settings .settings-header-copy')!;
-    const group = document.querySelector<HTMLElement>('[data-settings-subpage="appearance"] > .settings-group:has(> .setting-item)')!;
-    const cardItem = group.querySelector<HTMLElement>(':scope > .setting-item')!;
+    const tabsBar = document.getElementById('settings-home')!;
+    const activeTab = tabsBar.querySelector<HTMLElement>('[data-settings-target="appearance"]')!;
+    const group = document.querySelector<HTMLElement>('[data-settings-subpage="appearance"] > .settings-group')!;
+    const card = group.querySelector<HTMLElement>(':scope > .settings-card')!;
+    const firstRow = card.querySelector<HTMLElement>(':scope > .setting-item')!;
+    const firstSelect = card.querySelector<HTMLElement>('.custom-select')!;
     return {
       headerDisplay: getComputedStyle(headerCopy).display,
+      activeTabClass: activeTab.classList.contains('is-active'),
       groupBg: getComputedStyle(group).backgroundColor,
-      itemBg: getComputedStyle(cardItem).backgroundColor,
+      cardBg: getComputedStyle(card).backgroundColor,
+      rowDisplay: getComputedStyle(firstRow).display,
+      selectBorder: getComputedStyle(firstSelect.querySelector<HTMLElement>('.custom-select-trigger')!).borderTopWidth,
     };
   });
   expect(winuiSettingsMetrics.headerDisplay).toBe('flex');
+  expect(winuiSettingsMetrics.activeTabClass).toBe(true);
   expect(winuiSettingsMetrics.groupBg).toBe('rgba(0, 0, 0, 0)');
-  expect(winuiSettingsMetrics.itemBg).not.toBe('rgba(0, 0, 0, 0)');
+  expect(winuiSettingsMetrics.cardBg).toBe('rgba(0, 0, 0, 0)');
+  expect(winuiSettingsMetrics.rowDisplay).toBe('grid');
+  expect(Number.parseFloat(winuiSettingsMetrics.selectBorder)).toBeGreaterThan(0);
 
   await page.setViewportSize({width: 390, height: 844});
   await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android');
@@ -1710,7 +1750,9 @@ test('winui native navigation, settings cards, breadcrumb bar & basic flclash dr
     document.documentElement.dataset.colorScheme = 'light';
   });
   await page.locator('[data-target="settings"]').first().click();
+  await expect(page.locator('#main-content')).not.toHaveClass(/is-page-sliding|is-overlay-slide/, {timeout: 2000});
   await page.locator('[data-settings-target="appearance"]').click();
+  await expect(page.locator('[data-settings-subpage="appearance"]')).not.toHaveClass(/settings-subpage-enter/, {timeout: 2000});
   await page.locator('[aria-label="主题风格"], [aria-label="界面主题"], #setting-theme').locator('..').locator('.custom-select-trigger').first().click().catch(async () => {
     await page.locator('[data-settings-subpage="appearance"] .custom-select-trigger').first().click();
   });
@@ -1871,7 +1913,7 @@ test('overscroll rubber-band, scroll position memory & non-adjacent android slid
     main.scrollTop = targetDashScroll;
     document.querySelector<HTMLElement>('#nav .nav-item[data-target="settings"]')!.click();
     await new Promise(r => setTimeout(r, 340));
-    const settingsScrolledTarget = Math.min(150, Math.max(60, main.scrollHeight - main.clientHeight));
+    const settingsScrolledTarget = Math.min(150, Math.max(0, main.scrollHeight - main.clientHeight));
     main.scrollTop = settingsScrolledTarget;
     document.querySelector<HTMLElement>('[data-settings-target="appearance"]')!.click();
     await new Promise(requestAnimationFrame);
@@ -1891,6 +1933,7 @@ test('overscroll rubber-band, scroll position memory & non-adjacent android slid
     };
   });
   expect(scrollMem.subpageScroll).toBe(0);
+  expect(scrollMem.settingsScrolledTarget).toBeGreaterThan(20);
   expect(Math.abs(scrollMem.restoredSettingsScroll - scrollMem.settingsScrolledTarget)).toBeLessThan(2);
   expect(Math.abs(scrollMem.restoredDashScroll - scrollMem.targetDashScroll)).toBeLessThan(2);
 
@@ -3182,25 +3225,28 @@ test('all-theme FlClash menu morph, accordion submenus, merged logs search pill,
     await page.locator('#nav [data-target="settings"]').first().click();
     await page.locator('[data-settings-target="appearance"]').click();
 
-    // Circular inline back button check
-    const settingsHeaderGeometry = await page.evaluate(() => {
-      const btn = document.getElementById('btn-settings-back')!;
+    // Desktop Rayburst underline tabs check (all 7 tabs aligned horizontally, no back button)
+    const desktopSettingsCheck = await page.evaluate(() => {
+      const backBtn = document.getElementById('btn-settings-back')!;
       const title = document.getElementById('settings-page-title')!;
-      const br = btn.getBoundingClientRect();
-      const tr = title.getBoundingClientRect();
+      const home = document.getElementById('settings-home')!;
+      const tabs = Array.from(home.querySelectorAll<HTMLElement>('[data-settings-target]'));
+      const firstRow = document.querySelector<HTMLElement>('[data-settings-subpage="appearance"] .setting-item')!;
       return {
-        text: btn.textContent?.trim() || '',
-        width: Math.round(br.width),
-        height: Math.round(br.height),
-        radius: getComputedStyle(btn).borderRadius,
-        sameRow: Math.abs((br.top + br.height / 2) - (tr.top + tr.height / 2)) <= 6 && br.right <= tr.left + 2,
+        backHidden: backBtn.hidden,
+        titleText: title.textContent?.trim() || '',
+        tabCount: tabs.length,
+        activeTab: home.querySelector<HTMLElement>('.settings-nav-item.is-active')?.dataset.settingsTarget || '',
+        singleRowTabs: tabs.every(t => Math.abs(t.getBoundingClientRect().top - tabs[0].getBoundingClientRect().top) <= 2),
+        rowDisplay: getComputedStyle(firstRow).display,
       };
     });
-    expect(settingsHeaderGeometry.text).toBe('');
-    expect(settingsHeaderGeometry.width).toBe(36);
-    expect(settingsHeaderGeometry.height).toBe(36);
-    expect(settingsHeaderGeometry.radius).toBe('999px');
-    expect(settingsHeaderGeometry.sameRow).toBe(true);
+    expect(desktopSettingsCheck.backHidden).toBe(true);
+    expect(desktopSettingsCheck.titleText).toBe('设置');
+    expect(desktopSettingsCheck.tabCount).toBe(7);
+    expect(desktopSettingsCheck.activeTab).toBe('appearance');
+    expect(desktopSettingsCheck.singleRowTabs).toBe(true);
+    expect(desktopSettingsCheck.rowDisplay).toBe('grid');
 
     // Accounts circular '+' button check
     await page.locator('#nav [data-target="accounts"]').first().click();
@@ -4272,4 +4318,472 @@ test('android mid-page overscroll stays smooth without twitching and basic alert
   expect(sheetClosed.hidden).toBe(true);
   expect(sheetClosed.contentOpacity).toBe(1);
   expect(sheetClosed.slideYRatio).toBeCloseTo(1, 1);
+});
+
+test('desktop scrollable dropdown checkmark stays aligned before, during, and after morph', async ({page}) => {
+  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=macos');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+
+  await page.locator('#nav [data-target="settings"]').first().click();
+  await page.locator('label.switch:has(#setting-more-options)').click();
+  await page.locator('#nav [data-target="dashboard"]').first().click();
+  await expect(page.locator('#override-account')).toBeVisible();
+
+  const shiftMetrics = await page.evaluate(async () => {
+    const selectWrap = document.getElementById('override-account')!;
+    const list = selectWrap.querySelector<HTMLElement>('.custom-select-options')!;
+    const trigger = selectWrap.querySelector<HTMLElement>('.custom-select-trigger')!;
+    trigger.click();
+
+    await new Promise(requestAnimationFrame);
+    const morphMenuRight = list.getBoundingClientRect().right;
+    const morphOptRight = list.querySelector<HTMLElement>('.custom-option.selected')!.getBoundingClientRect().right;
+
+    // Wait for morph animation to finish and scrollbar to enter layout
+    const deadline = performance.now() + 900;
+    while (selectWrap.classList.contains('is-morphing') && performance.now() < deadline) {
+      await new Promise(requestAnimationFrame);
+    }
+    await new Promise(requestAnimationFrame);
+    const settledMenuRight = list.getBoundingClientRect().right;
+    const settledOptRight = list.querySelector<HTMLElement>('.custom-option.selected')!.getBoundingClientRect().right;
+    const isScrollableClass = list.classList.contains('is-scrollable');
+    const padRightRest = list.style.getPropertyValue('--menu-pad-right-rest');
+    const padRightMorph = list.style.getPropertyValue('--menu-pad-right-morph');
+
+    // Also test closing morph start preserves right edge alignment
+    trigger.click();
+    await new Promise(requestAnimationFrame);
+    const closingMenuRight = list.getBoundingClientRect().right;
+    const closingOptRight = list.querySelector<HTMLElement>('.custom-option.selected')!.getBoundingClientRect().right;
+    await new Promise(r => setTimeout(r, 480));
+
+    return {
+      isScrollableClass,
+      padRightRest,
+      padRightMorph,
+      morphOffsetFromRight: +(morphMenuRight - morphOptRight).toFixed(2),
+      settledOffsetFromRight: +(settledMenuRight - settledOptRight).toFixed(2),
+      closingOffsetFromRight: +(closingMenuRight - closingOptRight).toFixed(2),
+    };
+  });
+
+  expect(shiftMetrics.isScrollableClass).toBe(true);
+  expect(shiftMetrics.padRightRest).not.toBe('');
+  expect(shiftMetrics.padRightMorph).not.toBe('');
+  expect(Math.abs(shiftMetrics.settledOffsetFromRight - shiftMetrics.morphOffsetFromRight)).toBeLessThanOrEqual(0.6);
+  expect(Math.abs(shiftMetrics.closingOffsetFromRight - shiftMetrics.settledOffsetFromRight)).toBeLessThanOrEqual(0.6);
+});
+
+test('mobile bottom sheet inner scrollable lists scroll cleanly without dragging sheet', async ({page}) => {
+  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+
+  await page.locator('#nav .nav-item[data-target="settings"]').first().click();
+  await page.locator('[data-settings-target="security"]').click();
+  await page.locator('#btn-manage-whitelist').click();
+  const overlay = page.locator('#list-manage-modal');
+  await expect(overlay).toBeVisible();
+  await page.waitForTimeout(380);
+
+  const innerScrollCheck = await page.evaluate(async () => {
+    const ov = document.getElementById('list-manage-modal')!;
+    const sheet = ov.querySelector<HTMLElement>('.modal-content')!;
+    const inner = document.getElementById('list-manage-content')!;
+    inner.style.maxHeight = '140px';
+    inner.style.overflowY = 'auto';
+    inner.innerHTML = Array.from({length: 24}, (_, i) =>
+      `<div class="network-trust-list-item"><span>bjut_wifi_${i}</span><small>00:11:22:33:44:${String(i).padStart(2, '0')}</small></div>`,
+    ).join('');
+    await new Promise(requestAnimationFrame);
+
+    const ir = inner.getBoundingClientRect();
+    const x = ir.left + ir.width / 2;
+    const startY = ir.top + ir.height * 0.7;
+
+    // 1. Touch swipe UP inside scrollable child must NOT lock sheet dragging or prevent native scroll
+    const tsUp = new TouchEvent('touchstart', {
+      bubbles: true, cancelable: true,
+      touches: [new Touch({identifier: 11, target: inner, clientX: x, clientY: startY})],
+    });
+    inner.dispatchEvent(tsUp);
+    const tmUp = new TouchEvent('touchmove', {
+      bubbles: true, cancelable: true,
+      touches: [new Touch({identifier: 11, target: inner, clientX: x, clientY: startY - 60})],
+    });
+    const upNotPrevented = inner.dispatchEvent(tmUp);
+    const draggingDuringUp = ov.classList.contains('is-modal-dragging');
+    const sheetTransformUp = getComputedStyle(sheet).transform;
+    inner.dispatchEvent(new TouchEvent('touchend', {bubbles: true, cancelable: true, touches: []}));
+
+    // 2. Scroll child down manually (simulating native pan completion), then swipe DOWN inside child -> still does NOT drag sheet
+    inner.scrollTop = 80;
+    const tsDownScrolled = new TouchEvent('touchstart', {
+      bubbles: true, cancelable: true,
+      touches: [new Touch({identifier: 12, target: inner, clientX: x, clientY: startY - 40})],
+    });
+    inner.dispatchEvent(tsDownScrolled);
+    const tmDownScrolled = new TouchEvent('touchmove', {
+      bubbles: true, cancelable: true,
+      touches: [new Touch({identifier: 12, target: inner, clientX: x, clientY: startY + 20})],
+    });
+    const downScrolledNotPrevented = inner.dispatchEvent(tmDownScrolled);
+    const draggingDuringScrolledDown = ov.classList.contains('is-modal-dragging');
+    inner.dispatchEvent(new TouchEvent('touchend', {bubbles: true, cancelable: true, touches: []}));
+
+    // 3. Touch drag down on sheet grabber still drags sheet cleanly
+    const grabber = ov.querySelector<HTMLElement>('.basic-sheet-grabber')!;
+    const gr = grabber.getBoundingClientRect();
+    const gx = gr.left + gr.width / 2;
+    const gy = gr.top + gr.height / 2;
+    grabber.dispatchEvent(new TouchEvent('touchstart', {
+      bubbles: true, cancelable: true,
+      touches: [new Touch({identifier: 13, target: grabber, clientX: gx, clientY: gy})],
+    }));
+    grabber.dispatchEvent(new TouchEvent('touchmove', {
+      bubbles: true, cancelable: true,
+      touches: [new Touch({identifier: 13, target: grabber, clientX: gx, clientY: gy + 45})],
+    }));
+    await new Promise(requestAnimationFrame);
+    const draggingOnGrabber = ov.classList.contains('is-modal-dragging');
+    const grabberShiftY = new DOMMatrixReadOnly(getComputedStyle(sheet).transform).m42;
+    grabber.dispatchEvent(new TouchEvent('touchend', {bubbles: true, cancelable: true, touches: []}));
+
+    return {
+      upNotPrevented,
+      draggingDuringUp,
+      sheetTransformUp,
+      downScrolledNotPrevented,
+      draggingDuringScrolledDown,
+      draggingOnGrabber,
+      grabberShiftY: +grabberShiftY.toFixed(1),
+    };
+  });
+
+  expect(innerScrollCheck.upNotPrevented).toBe(true);
+  expect(innerScrollCheck.draggingDuringUp).toBe(false);
+  expect(innerScrollCheck.sheetTransformUp).toBe('matrix(1, 0, 0, 1, 0, 0)');
+  expect(innerScrollCheck.downScrolledNotPrevented).toBe(true);
+  expect(innerScrollCheck.draggingDuringScrolledDown).toBe(false);
+  expect(innerScrollCheck.draggingOnGrabber).toBe(true);
+  expect(innerScrollCheck.grabberShiftY).toBeGreaterThan(20);
+});
+
+test('dual-platform settings: rayburst desktop layout, flclash mobile cards & concise copy', async ({page}) => {
+  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+
+  // 1. Desktop Rayburst layout across Basic & WinUI light
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=macos');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'basic';
+    document.documentElement.dataset.colorScheme = 'light';
+  });
+  await page.locator('#nav [data-target="settings"]').first().click();
+  await expect(page.locator('#settings-home')).toBeVisible();
+  await expect(page.locator('[data-settings-subpage="appearance"]')).toBeVisible();
+  await page.waitForTimeout(300);
+
+  const rayburstDesktop = await page.evaluate(() => {
+    const tabs = Array.from(document.querySelectorAll<HTMLElement>('#settings-home [data-settings-target]'));
+    const card = document.querySelector<HTMLElement>('[data-settings-subpage="appearance"] .settings-card')!;
+    const rows = Array.from(card.querySelectorAll<HTMLElement>(':scope > .setting-item:not([hidden]):not([style*="display: none"])'));
+    const controls = rows.map(r => r.querySelector<HTMLElement>(':scope > :not(.setting-info)')!.getBoundingClientRect().left);
+    const visibleDescriptions = Array.from(document.querySelectorAll<HTMLElement>('[data-settings-subpage="appearance"] .setting-info p:not([hidden])'))
+      .filter(p => p.textContent?.trim()).length;
+    return {
+      tabCount: tabs.length,
+      tabsSingleLine: tabs.every(t => Math.abs(t.getBoundingClientRect().top - tabs[0].getBoundingClientRect().top) <= 2),
+      cardBorderTop: getComputedStyle(card).borderTopWidth,
+      controlsAlignedX: controls.every(left => Math.abs(left - controls[0]) <= 2),
+      visibleDescriptions,
+    };
+  });
+  expect(rayburstDesktop.tabCount).toBe(7);
+  expect(rayburstDesktop.tabsSingleLine).toBe(true);
+  expect(rayburstDesktop.cardBorderTop).toBe('0px');
+  expect(rayburstDesktop.controlsAlignedX).toBe(true);
+  expect(rayburstDesktop.visibleDescriptions).toBeLessThanOrEqual(1);
+  await page.screenshot({path: 'artifacts.local/settings-desktop-basic.png'});
+
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'winui';
+    document.documentElement.dataset.colorScheme = 'light';
+  });
+  await page.locator('[data-settings-target="automation"]').click();
+  await expect(page.locator('[data-settings-subpage="automation"]')).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.screenshot({path: 'artifacts.local/settings-desktop-winui.png'});
+
+  // 2. Mobile FlClash style on Android
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'basic';
+    document.documentElement.dataset.colorScheme = 'light';
+  });
+  await page.locator('#nav .nav-item[data-target="settings"]').first().click();
+  await expect(page.locator('#settings-home')).toBeVisible();
+  await page.waitForTimeout(280);
+
+  const flclashHome = await page.evaluate(() => {
+    const groups = Array.from(document.querySelectorAll<HTMLElement>('#settings-home .settings-overview-group'));
+    const navList = groups[1]?.querySelector<HTMLElement>('.settings-nav-list')!;
+    const subTexts = document.querySelectorAll('#settings-home .settings-nav-copy small');
+    return {
+      groupCount: groups.length,
+      outerBg: getComputedStyle(groups[0]).backgroundColor,
+      innerRadius: getComputedStyle(navList).borderTopLeftRadius,
+      subTextCount: Array.from(subTexts).filter(el => getComputedStyle(el).display !== 'none').length,
+    };
+  });
+  expect(flclashHome.groupCount).toBe(3);
+  expect(flclashHome.outerBg).toBe('rgba(0, 0, 0, 0)');
+  expect(flclashHome.innerRadius).toBe('20px');
+  expect(flclashHome.subTextCount).toBe(0);
+  await page.screenshot({path: 'artifacts.local/settings-mobile-home.png'});
+
+  await page.locator('[data-settings-target="appearance"]').click();
+  await expect(page.locator('[data-settings-subpage="appearance"]')).toBeVisible();
+  await page.waitForTimeout(260);
+  await page.screenshot({path: 'artifacts.local/settings-mobile-appearance.png'});
+
+  await page.locator('#btn-settings-back').click();
+  await page.locator('[data-settings-target="about"]').click();
+  await expect(page.locator('#settings-about')).toBeVisible();
+  await page.waitForTimeout(260);
+  await page.screenshot({path: 'artifacts.local/settings-mobile-about.png'});
+});
+
+test('unified hover has zero upward lift and press animations match FlClash ripple & scale-up', async ({page}) => {
+  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=macos');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+
+  // 1. Zero upward hover lift on primary CTA button & theme switch does not break
+  const loginBtn = page.locator('#btn-login');
+  await loginBtn.hover();
+  const hoverTransform = await loginBtn.evaluate(el => getComputedStyle(el).transform);
+  const hoverTy = hoverTransform === 'none' ? 0 : new DOMMatrixReadOnly(hoverTransform).m42;
+  expect(hoverTy).toBeGreaterThanOrEqual(0);
+
+  // 2. Pointerdown on standard button spawns FlClash circular ripple without shrinking host
+  const box = await loginBtn.boundingBox();
+  await page.mouse.move(box!.x + box!.width * 0.3, box!.y + box!.height * 0.5);
+  await page.mouse.down();
+  const rippleState = await loginBtn.evaluate(el => ({
+    waveCount: el.querySelectorAll(':scope > .press-ripple-host > .press-ripple-wave').length,
+    activeTransform: getComputedStyle(el).transform,
+  }));
+  await page.mouse.up();
+  expect(rippleState.waveCount).toBe(1);
+  expect(rippleState.activeTransform).toBe('none');
+
+  // 3. Scale-up press rule active on circular button & switch thumb widens on press
+  await page.locator('#nav [data-target="accounts"]').first().click();
+  const addBtn = page.locator('#btn-show-add');
+  const addBox = await addBtn.boundingBox();
+  await page.mouse.move(addBox!.x + addBox!.width / 2, addBox!.y + addBox!.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(110);
+  const scaleUpActive = await addBtn.evaluate(el => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
+  await page.mouse.move(Math.max(2, addBox!.x - 20), addBox!.y);
+  await page.mouse.up();
+  expect(scaleUpActive).toBeGreaterThan(1.02);
+
+  // 4. Reduced motion skips spawning ripples
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await page.locator('#nav [data-target="dashboard"]').first().click();
+  const reducedBox = await loginBtn.boundingBox();
+  await page.mouse.move(reducedBox!.x + reducedBox!.width * 0.5, reducedBox!.y + reducedBox!.height * 0.5);
+  await page.mouse.down();
+  const reducedWaveCount = await loginBtn.evaluate(el => el.querySelectorAll('.press-ripple-wave').length);
+  await page.mouse.up();
+  expect(reducedWaveCount).toBe(0);
+});
+
+test('onboarding preserves progress on page via floating resume bar and uses GPU-composited transitions on Android', async ({page}) => {
+  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+
+  // 1. Desktop pause & resume flow
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=macos');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+
+  await page.locator('#nav [data-target="settings"]').first().click();
+  await page.locator('[data-settings-target="advanced"]').click();
+  await page.locator('#btn-onboarding').click();
+  const dialog = page.locator('#onboarding-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('h4')).toHaveText('添加校园网账号');
+
+  // Step 1 CTA opens #add-modal above #onboarding-floating-resume and cancelling keeps floating progress
+  await dialog.getByRole('button', {name: '添加账号', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#add-modal')).toBeVisible();
+  const floating = page.locator('#onboarding-floating-resume');
+  await expect(floating).toBeVisible();
+  await expect(floating).toContainText('引导 1/4');
+  await expect(floating).toContainText('添加校园网账号');
+  const zOrder = await page.evaluate(() => {
+    const modal = document.getElementById('add-modal')!;
+    const bar = document.getElementById('onboarding-floating-resume')!;
+    return {
+      modalZ: Number(getComputedStyle(modal).zIndex),
+      floatingZ: Number(getComputedStyle(bar).zIndex),
+    };
+  });
+  expect(zOrder.modalZ).toBeGreaterThan(zOrder.floatingZ);
+
+  await page.locator('#btn-cancel-add').click();
+  await expect(page.locator('#add-modal')).toBeHidden();
+  await expect(floating).toBeVisible();
+
+  await floating.locator('[data-onboarding-resume]').click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('h4')).toHaveText('添加校园网账号');
+
+  // Advance to Step 2 and pause directly on settings:automation
+  await dialog.getByRole('button', {name: '下一步', exact: true}).click();
+  await expect(dialog.locator('h4')).toHaveText('选择连接方式');
+  await expect(page.locator('[data-settings-subpage="automation"]')).toBeVisible();
+  await dialog.getByRole('button', {name: '留在此页调整', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('[data-settings-subpage="automation"]')).toBeVisible();
+  await expect(floating).toBeVisible();
+  await expect(floating).toContainText('引导 2/4');
+  await expect(floating).toContainText('选择连接方式');
+  await page.waitForTimeout(260);
+  await page.screenshot({path: 'artifacts.local/onboarding-desktop-paused.png'});
+
+  // Resume at Step 2
+  await floating.locator('[data-onboarding-resume]').click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('h4')).toHaveText('选择连接方式');
+
+  // Pause again, then click floating "下一步" to advance directly to Step 3
+  await dialog.getByRole('button', {name: '留在此页调整', exact: true}).click();
+  await expect(floating).toBeVisible();
+  await floating.locator('[data-onboarding-next]').click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('h4')).toHaveText('保持后台运行');
+
+  // Advance to Step 4, pause on page, and complete from floating capsule
+  await dialog.getByRole('button', {name: '下一步', exact: true}).click();
+  await expect(dialog.locator('h4')).toHaveText('连接路由器（可选）');
+  await dialog.locator('.onboarding-step-action button').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(floating).toBeVisible();
+  await expect(floating).toContainText('引导 4/4');
+  await expect(floating.locator('[data-onboarding-next]')).toHaveText('完成');
+  await floating.locator('[data-onboarding-next]').click();
+  await expect(floating).toBeHidden();
+  await expect(page.locator('#onboarding-resume')).toBeHidden();
+  const doneStorage = await page.evaluate(() => localStorage.getItem('bjut_onboarding_v1'));
+  expect(doneStorage).toBe('done');
+
+  // 2. Android 90Hz GPU-composited step transitions & floating resume placement
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+
+  await page.locator('#nav .nav-item[data-target="settings"]').first().click();
+  await expect(page.locator('#main-content')).not.toHaveClass(/is-page-sliding/, {timeout: 2000});
+  await page.locator('[data-settings-target="advanced"]').click();
+  await page.evaluate(() => {
+    (window as any).__SAW_SLIDE_DURING_ONBOARDING__ = false;
+    const main = document.getElementById('main-content')!;
+    const obs = new MutationObserver(() => {
+      if (main.classList.contains('is-page-sliding')) {
+        (window as any).__SAW_SLIDE_DURING_ONBOARDING__ = true;
+      }
+    });
+    obs.observe(main, {attributes: true, attributeFilter: ['class']});
+    (window as any).__ONBOARDING_SLIDE_OBS__ = obs;
+  });
+
+  await page.locator('#btn-onboarding').click();
+  await expect(dialog).toBeVisible();
+
+  const inspectAndroidGpuState = async (expectedTitle: string) => {
+    await expect(dialog.locator('h4')).toHaveText(expectedTitle);
+    await page.waitForTimeout(260);
+    const metrics = await page.evaluate(() => {
+      const card = document.querySelector<HTMLElement>('#onboarding-dialog .onboarding-dialog')!;
+      const spotlight = document.querySelector<HTMLElement>('#onboarding-dialog .onboarding-spotlight')!;
+      const scrimPath = document.querySelector<SVGPathElement>('#onboarding-dialog .onboarding-scrim-path')!;
+      const csCard = getComputedStyle(card);
+      const csSpot = getComputedStyle(spotlight);
+      const mat = new DOMMatrixReadOnly(csCard.transform);
+      const rect = card.getBoundingClientRect();
+      return {
+        sawSlide: Boolean((window as any).__SAW_SLIDE_DURING_ONBOARDING__),
+        backdropFilter: csCard.backdropFilter || 'none',
+        transitionProps: csCard.transitionProperty,
+        transformDx: Math.abs(mat.m41 - rect.left),
+        transformDy: Math.abs(mat.m42 - rect.top),
+        spotShadow: csSpot.boxShadow,
+        spotAnimation: csSpot.animationName,
+        spotVisible: !spotlight.hidden,
+        scrimD: scrimPath.getAttribute('d') || '',
+        scrimRule: scrimPath.getAttribute('fill-rule') || '',
+        fitsViewport: rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth + 1 && rect.bottom <= window.innerHeight + 1,
+      };
+    });
+    expect(metrics.sawSlide).toBe(false);
+    expect(metrics.backdropFilter).toBe('none');
+    expect(metrics.transitionProps).not.toContain('left');
+    expect(metrics.transitionProps).not.toContain('top');
+    expect(metrics.transformDx).toBeLessThan(2);
+    expect(metrics.transformDy).toBeLessThan(2);
+    expect(metrics.spotShadow).not.toContain('9999px');
+    expect(metrics.spotAnimation).toBe('none');
+    expect(metrics.spotVisible).toBe(true);
+    expect(metrics.scrimRule).toBe('evenodd');
+    expect(metrics.scrimD.split('M').length - 1).toBeGreaterThanOrEqual(2);
+    expect(metrics.fitsViewport).toBe(true);
+  };
+
+  await inspectAndroidGpuState('添加校园网账号');
+  await dialog.getByRole('button', {name: '下一步', exact: true}).click();
+  await inspectAndroidGpuState('选择连接方式');
+  await dialog.getByRole('button', {name: '下一步', exact: true}).click();
+  await inspectAndroidGpuState('保持后台运行');
+  await dialog.getByRole('button', {name: '下一步', exact: true}).click();
+  await inspectAndroidGpuState('连接路由器（可选）');
+  await dialog.getByRole('button', {name: '上一步', exact: true}).click();
+  await inspectAndroidGpuState('保持后台运行');
+
+  // Pause on Step 3 (Android security permissions) and check floating capsule placement above mobile dock
+  await dialog.getByRole('button', {name: '检查后台权限', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(floating).toBeVisible();
+  await expect(floating).toContainText('引导 3/4');
+  await page.waitForTimeout(260);
+  const mobileBarGeom = await page.evaluate(() => {
+    (window as any).__ONBOARDING_SLIDE_OBS__?.disconnect();
+    const bar = document.getElementById('onboarding-floating-resume')!.getBoundingClientRect();
+    const nav = document.getElementById('nav')!.getBoundingClientRect();
+    return {
+      aboveNav: bar.bottom <= nav.top - 2,
+      fitsWidth: bar.left >= 4 && bar.right <= window.innerWidth - 4,
+    };
+  });
+  expect(mobileBarGeom).toEqual({aboveNav: true, fitsWidth: true});
+  await page.screenshot({path: 'artifacts.local/onboarding-android-paused.png'});
 });

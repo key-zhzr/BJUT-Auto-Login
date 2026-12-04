@@ -1091,7 +1091,9 @@ async fn cancel_package_from_page(
             "当前没有可取消的套餐预约".to_string(),
         ));
     }
-    if !parse_service_state(&session.dashboard_html, "", "", page, "", reservation).package_scheduled {
+    if !parse_service_state(&session.dashboard_html, "", "", page, "", reservation)
+        .package_scheduled
+    {
         return Err(BillingError::ActionRejected(
             "下一周期将继续使用当前套餐，没有可取消的套餐预约".to_string(),
         ));
@@ -3934,22 +3936,29 @@ fn parse_service_state(
             );
         }
     }
-    let has_reservation = active_package_reservation.is_some() || has_package_cancel_control(package_html);
-    let scheduled_package_id = has_reservation.then(|| {
-        if let Some(id) = package_cancel_tag(package_html).and_then(|tag| {
-            attribute(tag, "data-package-id").or_else(|| attribute(tag, "data-package"))
-        }).filter(|id| valid_package_id(id)) {
-            return Some(id);
-        }
-        let scheduled_name = normalize_text(scheduled_package.as_deref().unwrap_or_default());
-        let mut candidates = package_options
-            .iter()
-            .filter(|option| normalize_text(&option.name).eq_ignore_ascii_case(&scheduled_name));
-        let matched = candidates.next()?;
-        candidates.next().is_none().then(|| matched.id.clone())
-    }).flatten();
+    let has_reservation =
+        active_package_reservation.is_some() || has_package_cancel_control(package_html);
+    let scheduled_package_id = has_reservation
+        .then(|| {
+            if let Some(id) = package_cancel_tag(package_html)
+                .and_then(|tag| {
+                    attribute(tag, "data-package-id").or_else(|| attribute(tag, "data-package"))
+                })
+                .filter(|id| valid_package_id(id))
+            {
+                return Some(id);
+            }
+            let scheduled_name = normalize_text(scheduled_package.as_deref().unwrap_or_default());
+            let mut candidates = package_options.iter().filter(|option| {
+                normalize_text(&option.name).eq_ignore_ascii_case(&scheduled_name)
+            });
+            let matched = candidates.next()?;
+            candidates.next().is_none().then(|| matched.id.clone())
+        })
+        .flatten();
     let scheduled_package = scheduled_package.or_else(|| {
-        package_options.iter()
+        package_options
+            .iter()
             .find(|option| Some(&option.id) == scheduled_package_id.as_ref())
             .map(|option| option.name.clone())
     });
@@ -3959,16 +3968,21 @@ fn parse_service_state(
             _ => true,
         };
     let renewal_monthly_fee_ten_thousandths = if package_scheduled {
-        package_options.iter()
+        package_options
+            .iter()
             .find(|option| Some(&option.id) == scheduled_package_id.as_ref())
             .and_then(|option| crate::month_end::monthly_fee(&option.name, &option.description))
     } else {
-        let option = current_package_id.as_ref()
+        let option = current_package_id
+            .as_ref()
             .and_then(|id| package_options.iter().find(|option| option.id == *id));
         crate::month_end::monthly_fee(
             current_package.as_deref().unwrap_or_default(),
-            package_detail.as_deref().filter(|detail| !detail.trim().is_empty())
-                .or_else(|| option.map(|option| option.description.as_str())).unwrap_or_default(),
+            package_detail
+                .as_deref()
+                .filter(|detail| !detail.trim().is_empty())
+                .or_else(|| option.map(|option| option.description.as_str()))
+                .unwrap_or_default(),
         )
     };
     let stopped = user.use_flag == Some(0) || user.stop_reason.is_some();
@@ -4118,8 +4132,11 @@ fn has_enabled_element_id(html: &str, id: &str) -> bool {
 }
 
 fn valid_package_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 32
-        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    !id.is_empty()
+        && id.len() <= 32
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 fn parse_package_options(html: &str) -> Vec<BillingPackageOption> {
@@ -5058,14 +5075,17 @@ mod tests {
             current_package: Some("0元套餐".into()),
             scheduled_package: "0元套餐".into(),
         };
-        let parse = |page: &str| parse_service_state(dashboard, "", "", page, "", Some(&reservation));
+        let parse =
+            |page: &str| parse_service_state(dashboard, "", "", page, "", Some(&reservation));
         let ambiguous = parse(options);
         assert_eq!(ambiguous.package_options.len(), 2);
         assert!(ambiguous.package_scheduled);
         assert_eq!(ambiguous.scheduled_package_id, None);
         assert_eq!(ambiguous.renewal_monthly_fee_ten_thousandths, None);
 
-        let identified = parse(&format!("{options}<button data-toggle='undoPackage' data-package-id='2'>取消</button>"));
+        let identified = parse(&format!(
+            "{options}<button data-toggle='undoPackage' data-package-id='2'>取消</button>"
+        ));
         assert_eq!(identified.scheduled_package_id.as_deref(), Some("2"));
         assert_eq!(identified.renewal_monthly_fee_ten_thousandths, Some(0));
     }

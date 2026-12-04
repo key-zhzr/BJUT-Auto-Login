@@ -85,20 +85,32 @@ enum DormitorySsidProfile {
 
 fn dormitory_ssid_profile(normalized: &str) -> Option<DormitorySsidProfile> {
     let rules = crate::network_rules::current();
-    if rules.campus.dorm_ssids.iter().any(|ssid| ssid == normalized) {
+    if rules
+        .campus
+        .dorm_ssids
+        .iter()
+        .any(|ssid| ssid == normalized)
+    {
         return Some(DormitorySsidProfile::CampusInfrastructure);
     }
     if has_china_unicom_dorm_suffix(normalized) {
         return Some(DormitorySsidProfile::ChinaUnicomRouter);
     }
-    rules.campus.dorm_prefixes.iter()
+    rules
+        .campus
+        .dorm_prefixes
+        .iter()
         .any(|prefix| has_observed_dorm_suffix(normalized, prefix))
         .then_some(DormitorySsidProfile::ManagedRouter)
 }
 
 pub(crate) fn campus_wifi_kind(ssid: &str) -> Option<CampusWifiKind> {
     let normalized = normalize_ssid(ssid);
-    if crate::network_rules::current().campus.public_ssids.contains(&normalized) {
+    if crate::network_rules::current()
+        .campus
+        .public_ssids
+        .contains(&normalized)
+    {
         return Some(CampusWifiKind::Public);
     }
     dormitory_ssid_profile(&normalized).map(|_| CampusWifiKind::Dormitory)

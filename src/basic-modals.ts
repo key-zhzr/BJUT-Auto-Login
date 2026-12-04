@@ -105,6 +105,41 @@ const HANDLE_ZONE_SELECTOR = [
 const HANDLE_INTERACTIVE_SELECTOR = 'button,input,textarea,select,a,label,.custom-select';
 const BODY_INTERACTIVE_SELECTOR = 'button,input,textarea,select,a,.custom-select,.custom-select-options,.switch';
 
+function isScrollableOverflow(value: string): boolean {
+  return value === 'auto' || value === 'scroll' || value === 'overlay';
+}
+
+function collectVerticalScrollers(startEl: Element, root: HTMLElement): HTMLElement[] {
+  const scrollers: HTMLElement[] = [];
+  let node: Element | null = startEl;
+  while (node) {
+    if (node instanceof HTMLElement) {
+      const style = getComputedStyle(node);
+      if (isScrollableOverflow(style.overflowY) && node.scrollHeight > node.clientHeight + 2) {
+        scrollers.push(node);
+      }
+    }
+    if (node === root) break;
+    node = node.parentElement;
+  }
+  return scrollers;
+}
+
+function findHorizontalScroller(startEl: Element, root: HTMLElement): HTMLElement | null {
+  let node: Element | null = startEl;
+  while (node) {
+    if (node instanceof HTMLElement) {
+      const style = getComputedStyle(node);
+      if (isScrollableOverflow(style.overflowX) && node.scrollWidth > node.clientWidth + 2) {
+        return node;
+      }
+    }
+    if (node === root) break;
+    node = node.parentElement;
+  }
+  return null;
+}
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 let formCounter = 0;
@@ -495,10 +530,13 @@ function attachDragToDismiss(overlay: HTMLElement, wiredOverlays: WeakSet<HTMLEl
   let fromHandle = false;
   let lockedDrag = false;
   let sheetHeight = 320;
-  let sheetScrollable = false;
+  let verticalScrollers: HTMLElement[] = [];
+  let hasHorizontalScroller = false;
   let velSamples: Array<{ t: number; y: number }> = [];
   let dragFrame = 0;
   let snapTimer = 0;
+
+  const anyVerticalScrollerScrolled = () => verticalScrollers.some(sc => sc.scrollTop > 0.5);
 
   const findTouchById = (list: TouchList, id: number): Touch | null => {
     for (let i = 0; i < list.length; i += 1) {
@@ -555,6 +593,8 @@ function attachDragToDismiss(overlay: HTMLElement, wiredOverlays: WeakSet<HTMLEl
     activeTouchId = null;
     lockedDrag = false;
     offset = 0;
+    verticalScrollers = [];
+    hasHorizontalScroller = false;
     velSamples = [];
   };
 
@@ -567,12 +607,15 @@ function attachDragToDismiss(overlay: HTMLElement, wiredOverlays: WeakSet<HTMLEl
     if (!el) return false;
 
     const inHandleZone = Boolean(el.closest(HANDLE_ZONE_SELECTOR));
-    sheetScrollable = content.scrollHeight > content.clientHeight + 2;
     if (inHandleZone) {
       if (el.closest(HANDLE_INTERACTIVE_SELECTOR)) return false;
+      verticalScrollers = [];
+      hasHorizontalScroller = false;
     } else {
       if (el.closest(BODY_INTERACTIVE_SELECTOR)) return false;
-      if (sheetScrollable && content.scrollTop > 0.5) return false;
+      verticalScrollers = collectVerticalScrollers(el, content);
+      hasHorizontalScroller = Boolean(findHorizontalScroller(el, content));
+      if (anyVerticalScrollerScrolled()) return false;
     }
 
     finishSnap();
@@ -605,21 +648,24 @@ function attachDragToDismiss(overlay: HTMLElement, wiredOverlays: WeakSet<HTMLEl
     if (!lockedDrag) {
       if (fromHandle) {
         if (Math.abs(dy) <= 4 || Math.abs(dy) < Math.abs(dx)) return;
-      } else if (!sheetScrollable) {
+      } else if (hasHorizontalScroller && Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 4) {
+        resetGesture();
+        return;
+      } else if (verticalScrollers.length === 0) {
         if (Math.abs(dx) > Math.abs(dy) * 1.15 && Math.abs(dx) > 6) {
           resetGesture();
           return;
         }
         if (Math.abs(dy) <= 6 || Math.abs(dy) <= Math.abs(dx) * 1.1) return;
       } else {
-        if (dy < -6 || Math.abs(dx) > Math.abs(dy) || content.scrollTop > 0.5) {
+        if (dy < -4 || Math.abs(dx) > Math.abs(dy) || anyVerticalScrollerScrolled()) {
           resetGesture();
           return;
         }
         if (dy <= 8 || dy <= Math.abs(dx) * 1.2) return;
       }
       lockedDrag = true;
-      const deadzone = fromHandle ? 4 : (!sheetScrollable ? 6 : 8);
+      const deadzone = fromHandle ? 4 : (verticalScrollers.length === 0 ? 6 : 8);
       lockBaseY = startY + Math.sign(dy) * Math.min(Math.abs(dy), deadzone);
       velSamples = [{ t: now, y: clientY }];
       overlay.classList.add('is-modal-dragging', 'is-modal-settled');

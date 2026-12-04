@@ -18,6 +18,7 @@ import { chooseConfigTransfer } from './config-transfer-dialog';
 import { setupScrollLayout } from './scroll-layout';
 import { setupPageHeaders } from './page-headers';
 import { setupBasicModals } from './basic-modals';
+import { setupPressFeedback } from './press-feedback';
 import { setupDisclosureMotion, setVisible, animateResize } from './layout-motion';
 import { setupSwitchDrag } from './switch-drag';
 import { setupOverscrollBounce } from './overscroll-bounce';
@@ -913,8 +914,8 @@ function saveSetting(key: string, value: string) {
 function renderAndroidNotificationModeDescription() {
   const separated = settingAndroidNotificationMode?.value === 'separate';
   androidNotificationModeDescription.textContent = separated
-    ? '常驻通知只负责保活且不再更新；状态与结果改用可清除的独立通知'
-    : '常驻通知同时显示后台检测与自动登录状态';
+    ? '常驻保活不更新，状态改用独立通知'
+    : '常驻通知同步显示检测与登录状态';
 }
 
 function refreshAndroidNotificationSettings() {
@@ -2388,6 +2389,7 @@ async function init() {
   setupNavigation();
   setupPageHeaders();
   setupBasicModals();
+  setupPressFeedback();
   setupScrollLayout();
   overscrollBounce = setupOverscrollBounce();
   setupDisclosureMotion();
@@ -2451,7 +2453,7 @@ async function init() {
     localStorage.setItem('bjut_traffic_retention',JSON.stringify(next));
     try{await syncConfigToRust();window.dispatchEvent(new Event('usage-preferences'));}catch{localStorage.setItem('bjut_traffic_retention',JSON.stringify(previous));}updateUsagePreferences();
   }));
-  const onboarding=setupOnboarding({accounts:()=>accountsCache.length,navigate:activatePage,android:IS_ANDROID,desktop:!IS_ANDROID});
+  const onboarding=setupOnboarding({accounts:()=>accountsCache.length,navigate:(page,opts)=>activatePage(page,undefined,opts),android:IS_ANDROID,desktop:!IS_ANDROID});
   setupEventDrivenNetworkDetection();
   renderAccounts();
   renderNetworkProfiles();
@@ -3143,32 +3145,32 @@ function activateBillingWorkbenchSection(section: string, resetScroll = false) {
 
 const SETTINGS_SUBPAGE_META: Record<string, { title: string; description: string }> = {
   appearance: {
-    title: '外观与界面',
-    description: '界面主题、明暗模式、强调色与控制台显示',
+    title: '外观',
+    description: '',
   },
   automation: {
-    title: '自动化与网络检测',
-    description: '后台自动登录、检测频率、认证网卡与网络档案',
+    title: '自动化',
+    description: '',
   },
   security: {
-    title: '网络安全与权限',
-    description: 'VPN 共存兼容、Wi-Fi 黑白名单与系统权限健康',
+    title: '安全与权限',
+    description: '',
   },
   'notifications-usage': {
-    title: '通知与流量统计',
-    description: '余额与流量提醒、统计保留规则与 Android 通知',
+    title: '通知与统计',
+    description: '',
   },
   router: {
     title: '路由协作',
-    description: '局域网 BJUT 路由器连接、上游接口与固件维护',
+    description: '',
   },
   advanced: {
-    title: '数据、日志与维护',
-    description: '配置导入导出、更新通道、日志级别与首次引导',
+    title: '数据与维护',
+    description: '',
   },
   about: {
-    title: '关于与更新',
-    description: '版本信息、应用更新、开源仓库与隐私原则',
+    title: '关于',
+    description: '',
   },
 };
 
@@ -3192,8 +3194,13 @@ const VPN_SUMMARY_LABELS: Record<string, string> = {
 };
 
 let activeSettingsSubpage: string | null = null;
+let lastDesktopSettingsTab = 'appearance';
 let settingsSubpageInitialized = false;
 let settingsMotionTimer: number | null = null;
+
+function isDesktopSettingsTabsMode(): boolean {
+  return !IS_ANDROID && document.body.classList.contains('is-desktop');
+}
 
 function setSettingsSummaryText(id: string, text: string) {
   const node = document.getElementById(id);
@@ -3232,6 +3239,9 @@ const viewScrollPositions = new Map<string, number>();
 
 function getViewScrollKey(pageId: string): string {
   if (pageId === 'settings') {
+    if (isDesktopSettingsTabsMode()) {
+      return `settings:${activeSettingsSubpage ?? lastDesktopSettingsTab}`;
+    }
     return activeSettingsSubpage ? `settings:${activeSettingsSubpage}` : 'settings:home';
   }
   if (pageId === 'billing-center') {
@@ -3269,13 +3279,20 @@ function openSettingsSubpage(
   options: { animate?: boolean; resetScroll?: boolean; restoreScroll?: boolean; skipSave?: boolean; deferSummaries?: boolean; skipCloseSelect?: boolean } = {},
 ) {
   if (!options.skipCloseSelect) CustomSelect.closeOpen();
+  const desktopTabs = isDesktopSettingsTabsMode();
   const prevSubpage = activeSettingsSubpage;
-  const meta = subpage ? SETTINGS_SUBPAGE_META[subpage] : undefined;
-  const nextSubpage = meta ? subpage : null;
+  const requestedMeta = subpage ? SETTINGS_SUBPAGE_META[subpage] : undefined;
+  const resolvedSubpage = requestedMeta ? subpage : (desktopTabs ? lastDesktopSettingsTab : null);
+  if (desktopTabs && resolvedSubpage) {
+    lastDesktopSettingsTab = resolvedSubpage;
+  }
+  const meta = resolvedSubpage ? SETTINGS_SUBPAGE_META[resolvedSubpage] : undefined;
+  const nextSubpage = meta ? resolvedSubpage : null;
   const changed = prevSubpage !== nextSubpage;
   overscrollBounce.reset();
   if (changed && !options.skipSave && document.getElementById('settings')?.classList.contains('active')) {
-    saveViewScrollPosition(prevSubpage ? `settings:${prevSubpage}` : 'settings:home');
+    const prevKey = prevSubpage ? `settings:${prevSubpage}` : (desktopTabs ? `settings:${lastDesktopSettingsTab}` : 'settings:home');
+    saveViewScrollPosition(prevKey);
   }
   activeSettingsSubpage = nextSubpage;
 
@@ -3287,9 +3304,20 @@ function openSettingsSubpage(
   let visiblePanel: HTMLElement | null = null;
   if (changed || !settingsSubpageInitialized) {
     settingsSubpageInitialized = true;
-    if (backBtn) backBtn.hidden = !nextSubpage;
-    if (titleEl) titleEl.textContent = meta ? meta.title : SETTINGS_COPY.pageTitle;
-    if (homeEl) homeEl.hidden = Boolean(nextSubpage);
+    if (backBtn) backBtn.hidden = desktopTabs || !nextSubpage;
+    if (titleEl) titleEl.textContent = (!desktopTabs && meta) ? meta.title : SETTINGS_COPY.pageTitle;
+    if (homeEl) {
+      homeEl.hidden = !desktopTabs && Boolean(nextSubpage);
+      homeEl.querySelectorAll<HTMLElement>('[data-settings-target]').forEach(tab => {
+        const isTabActive = desktopTabs && tab.dataset.settingsTarget === nextSubpage;
+        tab.classList.toggle('is-active', isTabActive);
+        if (desktopTabs) {
+          tab.setAttribute('aria-selected', String(isTabActive));
+        } else {
+          tab.removeAttribute('aria-selected');
+        }
+      });
+    }
 
     visiblePanel = nextSubpage ? null : homeEl;
     subpageEls.forEach(panel => {
@@ -3307,15 +3335,16 @@ function openSettingsSubpage(
     void refreshPermissionHealth();
   }
 
+  const scrollKey = nextSubpage ? `settings:${nextSubpage}` : 'settings:home';
   if (options.resetScroll === true) {
     const mainEl = document.getElementById('main-content');
     if (mainEl) {
       mainEl.scrollTo({ top: 0, behavior: 'auto' });
       mainEl.classList.remove('is-scrolled');
     }
-    viewScrollPositions.set(nextSubpage ? `settings:${nextSubpage}` : 'settings:home', 0);
+    viewScrollPositions.set(scrollKey, 0);
   } else if (options.restoreScroll !== false) {
-    restoreViewScrollPosition(nextSubpage ? `settings:${nextSubpage}` : 'settings:home');
+    restoreViewScrollPosition(scrollKey);
   }
 
   if (settingsMotionTimer !== null) {
@@ -3325,6 +3354,7 @@ function openSettingsSubpage(
 
   const shouldAnimate = options.animate !== false
     && changed
+    && (!desktopTabs || nextSubpage !== null)
     && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (visiblePanel && shouldAnimate) {
     const enterClass = nextSubpage ? 'settings-subpage-enter' : 'settings-home-enter';
@@ -3644,7 +3674,8 @@ function clearPageSlideState(flushTasks = false) {
   }
 }
 
-function activatePage(target: string, navTarget = target) {
+function activatePage(target: string, navTarget = target, navOptions?: { instant?: boolean }) {
+  const instant = navOptions?.instant === true;
   let resolvedTarget = target;
   let resolvedNavTarget = navTarget;
   let requestedSettingsSubpage: string | null | undefined;
@@ -3659,7 +3690,8 @@ function activatePage(target: string, navTarget = target) {
   const pageChanged = Boolean(nextPageEl && prevPageEl !== nextPageEl);
   const mainEl = document.getElementById('main-content');
   const shouldSlide = Boolean(
-    pageChanged
+    !instant
+    && pageChanged
     && prevPageEl
     && nextPageEl
     && mainEl
@@ -3752,7 +3784,7 @@ function activatePage(target: string, navTarget = target) {
   // Sync mobile dock before dirtying destination page DOM so positionPill avoids forced full-page layout.
   const syncNavEarly = resolvedTarget !== 'billing-center' && prevPageId !== 'billing-center';
   if (syncNavEarly) {
-    syncLiquidNav({ animate: true });
+    syncLiquidNav({ animate: !instant });
   }
 
   const prevOrder = NAV_PAGE_ORDER[prevPageId] ?? 0;
@@ -3775,15 +3807,27 @@ function activatePage(target: string, navTarget = target) {
   });
 
   if (resolvedTarget === 'settings') {
+    const desktopTabs = isDesktopSettingsTabsMode();
     if (requestedSettingsSubpage !== undefined) {
       openSettingsSubpage(
         requestedSettingsSubpage,
         pageChanged
-          ? { animate: true, resetScroll: true, skipSave: true, restoreScroll: false, skipCloseSelect: shouldSlide }
-          : { animate: true, resetScroll: true },
+          ? { animate: !instant, resetScroll: true, skipSave: true, restoreScroll: false, skipCloseSelect: shouldSlide }
+          : { animate: !instant, resetScroll: true },
       );
     } else if (pageChanged) {
-      if (activeSettingsSubpage !== null || !settingsSubpageInitialized) {
+      if (desktopTabs) {
+        if (!settingsSubpageInitialized || activeSettingsSubpage !== lastDesktopSettingsTab) {
+          openSettingsSubpage(lastDesktopSettingsTab, {
+            animate: false,
+            resetScroll: false,
+            skipSave: true,
+            restoreScroll: false,
+            deferSummaries: true,
+            skipCloseSelect: shouldSlide,
+          });
+        }
+      } else if (activeSettingsSubpage !== null || !settingsSubpageInitialized) {
         openSettingsSubpage(null, {
           animate: false,
           resetScroll: false,
@@ -3793,7 +3837,7 @@ function activatePage(target: string, navTarget = target) {
           skipCloseSelect: shouldSlide,
         });
       }
-    } else {
+    } else if (!desktopTabs) {
       syncSettingsOverviewSummaries();
     }
   }
@@ -3957,12 +4001,22 @@ function activatePage(target: string, navTarget = target) {
   }
   if (resolvedTarget === 'billing-center') {
     activateBillingWorkbenchSection(activeBillingWorkbenchSection);
+    const slideBillingGen = billingViewGeneration;
+    const slideBillingData = billingCenterData;
     runAfterPageSlide(() => {
+      if (
+        billingViewGeneration !== slideBillingGen
+        || billingCenterLoading
+        || billingCenterData !== slideBillingData
+        || Boolean(billingCenterMessage.textContent?.trim())
+      ) {
+        return;
+      }
       renderBillingCenter(billingCenterData ? billingOverviewToUserInfo(billingCenterData.overview) : null);
     });
   }
   if (!syncNavEarly) {
-    syncLiquidNav({ animate: true });
+    syncLiquidNav({ animate: !instant });
   }
 }
 
@@ -3971,6 +4025,10 @@ function handleAndroidBack() {
     return true;
   }
   if (headerMenus?.handleBack()) {
+    return true;
+  }
+  if (document.querySelector('#onboarding-dialog:not(.hidden) form')) {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     return true;
   }
   const visibleModal = document.querySelector<HTMLElement>('.image-captcha-overlay:not(.hidden)')
@@ -4031,7 +4089,12 @@ function setupNavigation() {
     item.addEventListener('click', () => {
       const target = item.getAttribute('data-target');
       if (!target) return;
-      if (target === 'settings' && document.getElementById('settings')?.classList.contains('active') && activeSettingsSubpage) {
+      if (
+        target === 'settings'
+        && !isDesktopSettingsTabsMode()
+        && document.getElementById('settings')?.classList.contains('active')
+        && activeSettingsSubpage
+      ) {
         openSettingsSubpage(null);
         return;
       }
@@ -4057,8 +4120,22 @@ function setupNavigation() {
   document.getElementById('settings-home')?.addEventListener('click', (event) => {
     const item = (event.target as HTMLElement).closest<HTMLElement>('[data-settings-target]');
     const target = item?.dataset.settingsTarget;
-    if (target) openSettingsSubpage(target);
+    if (target) {
+      openSettingsSubpage(target, {
+        resetScroll: isDesktopSettingsTabsMode(),
+        restoreScroll: !isDesktopSettingsTabsMode(),
+      });
+    }
   });
+  if (isDesktopSettingsTabsMode()) {
+    openSettingsSubpage(lastDesktopSettingsTab, {
+      animate: false,
+      resetScroll: false,
+      skipSave: true,
+      restoreScroll: false,
+      deferSummaries: true,
+    });
+  }
   setLiquidNavStageHandler({
     stage: stageNavTargetPage,
     clear: clearStagedNavPage,

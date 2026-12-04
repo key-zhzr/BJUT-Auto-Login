@@ -172,9 +172,36 @@ test('month cumulative includes prefix before the selected window without mixing
  const c=buildUsageChart(rows,opts);assert.deepEqual(c.curves[0].points.slice(0,2),[122,125]);assert.equal(c.totalMb,5);
  const ordinary=buildUsageChart(rows,{...opts,mode:'cumulative'});assert.deepEqual(ordinary.curves[0].points.slice(0,2),[2,5]);
 });
-test('arbitrary year-to-minute windows adapt scale and zoom stays anchored',async()=>{
- const {buildUsageChart,usageZoom,usageStorageEstimate,defaultUsageRetention}=await import('../src/device-usage-model.ts');
+test('arbitrary year-to-minute windows adapt the chart scale',async()=>{
+ const {buildUsageChart,usageStorageEstimate,defaultUsageRetention}=await import('../src/device-usage-model.ts');
  const start=Date.parse('2025-01-01T00:00:00+08:00')/1000,end=Date.parse('2026-01-01T00:00:00+08:00')/1000;
  const c=buildUsageChart([],{scale:'minute',range:end-start,start,end,mode:'delta',presentation:'sum',interfaces:null,account:'',now:end});assert.equal(c.scale,'day');assert.ok(c.times.length<5000);
- assert.deepEqual(usageZoom(0,1000,250,.5),[125,625]);assert.equal(usageStorageEstimate(4,defaultUsageRetention),usageStorageEstimate(1,defaultUsageRetention)*4);
+ assert.equal(usageStorageEstimate(4,defaultUsageRetention),usageStorageEstimate(1,defaultUsageRetention)*4);
+});
+test('calendar ranges use Beijing days, Monday weeks and actual calendar months',async()=>{
+ const {usageCalendarStart,usageChartWindow,buildUsageChart}=await import('../src/device-usage-model.ts');
+ const at=value=>Date.parse(`${value}+08:00`)/1000;
+ const now=at('2026-12-01T02:15:00');
+ assert.equal(usageCalendarStart('today',now),at('2026-12-01T00:00:00'));
+ assert.equal(usageCalendarStart('thisWeek',now),at('2026-11-30T00:00:00'));
+ assert.equal(usageCalendarStart('thisWeek',at('2026-12-06T23:59:00')),at('2026-11-30T00:00:00'));
+ assert.equal(usageCalendarStart('thisWeek',at('2026-12-07T00:00:00')),at('2026-12-07T00:00:00'));
+ assert.equal(usageCalendarStart('thisMonth',now),at('2026-12-01T00:00:00'));
+ const later=at('2026-12-02T02:15:00'), today=usageCalendarStart('today',later);
+ assert.equal(usageChartWindow('month',today,later).sampleStart,today);
+ const row={at:today,resolution:86400,account:'one',device:'a',interfaceId:'lan3',interfaceName:'lan3',local:true,usedMb:3,sampledSeconds:60};
+ const rows=[{...row,at:today-86400,usedMb:10},row];
+ const options={scale:'month',range:later-today,start:today,end:later,mode:'delta',presentation:'sum',interfaces:null,account:'',now:later};
+ assert.equal(buildUsageChart(rows,options).curves[0].points[0],3);
+ const monthly=buildUsageChart(rows,{...options,mode:'monthly'});
+ assert.equal(monthly.curves[0].points[0],13);
+ assert.equal(monthly.totalMb,3);
+});
+test('chart zoom stays anchored and cannot extend beyond the loaded samples',async()=>{
+ const {usageZoom}=await import('../src/device-usage-model.ts');
+ assert.deepEqual(usageZoom(0,1000,.25,.5,1000),[125,625]);
+ assert.deepEqual(usageZoom(125,625,.25,10,1000),[0,1000]);
+ assert.deepEqual(usageZoom(0,250,1,2,1000),[0,500]);
+ assert.deepEqual(usageZoom(750,1000,0,2,1000),[500,1000]);
+ assert.deepEqual(usageZoom(0,2,.5,.01,2),[.5,1.5]);
 });

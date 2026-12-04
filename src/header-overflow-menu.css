@@ -480,6 +480,22 @@
   will-change: transform, width, height, border-radius, opacity;
 }
 
+.header-overflow-menu.is-scrollable:not(.header-overflow-subcard) {
+  padding-right: var(--menu-pad-right-rest, 8px);
+}
+
+.header-overflow-menu.is-morphing.is-scrollable:not(.header-overflow-subcard) {
+  padding-right: var(--menu-pad-right-morph, 8px);
+}
+
+.header-overflow-subcard.is-scrollable .header-overflow-subcard-inner {
+  padding-right: var(--menu-pad-right-rest, 8px);
+}
+
+.header-overflow-subcard.is-morphing.is-scrollable .header-overflow-subcard-inner {
+  padding-right: var(--menu-pad-right-morph, 8px);
+}
+
 .header-overflow-menu.is-morphing > .header-overflow-menu-content {
   /* The rows keep their final width as the surface expands from the right. */
   position: relative;

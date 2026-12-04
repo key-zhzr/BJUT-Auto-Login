@@ -1796,6 +1796,14 @@ html:root[data-theme] {
   will-change: transform, height, border-radius, opacity;
 }
 
+:root[data-theme="basic"] .custom-select-options.is-scrollable {
+  padding-right: var(--menu-pad-right-rest, 8px);
+}
+
+:root[data-theme="basic"] .custom-select.is-morphing .custom-select-options.is-scrollable {
+  padding-right: var(--menu-pad-right-morph, 8px);
+}
+
 :root[data-theme="basic"] .custom-select.is-morphing .custom-select-trigger {
   will-change: transform, opacity;
 }

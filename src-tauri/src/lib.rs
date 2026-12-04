@@ -12,20 +12,20 @@ mod captcha;
 mod config_model;
 mod cookie_jar;
 mod dual_stack;
+mod log_level;
 mod log_redaction;
 mod login_progress;
 mod macos_liquid_glass;
 #[cfg(any(target_os = "macos", test))]
 mod macos_network;
 mod month_end;
-mod log_level;
 mod network_inventory;
 mod network_platform;
 mod network_probe;
 mod network_progress;
 mod network_repair;
-mod network_schedule;
 mod network_rules;
+mod network_schedule;
 use network_repair::AdapterRestartTarget;
 mod network_trust;
 use campus_dns::query_campus_dns_ipv4;
@@ -52,9 +52,9 @@ mod tray_settings;
 mod trusted_time;
 mod update_metadata;
 mod usage_history;
+mod webview_hardening;
 #[cfg(desktop)]
 mod window_geometry;
-mod webview_hardening;
 mod windows_backdrop;
 #[cfg(target_os = "windows")]
 mod windows_credentials;
@@ -2609,11 +2609,14 @@ fn official_release_tags_from_atom(atom: &str) -> Vec<String> {
     for (index, _) in atom.match_indices(RELEASE_TAG_LINK) {
         let value = &atom[index + RELEASE_TAG_LINK.len()..];
         if let Some((tag, _)) = value.split_once('"') {
-            if tag.starts_with('v') && valid_update_manifest_version(tag)
+            if tag.starts_with('v')
+                && valid_update_manifest_version(tag)
                 && !tags.iter().any(|existing| existing == tag)
             {
                 tags.push(tag.to_string());
-                if tags.len() == 10 { break; }
+                if tags.len() == 10 {
+                    break;
+                }
             }
         }
     }
@@ -3841,7 +3844,10 @@ fn rust_log(app: &tauri::AppHandle, state: &AppState, module: &str, message: &st
         use std::io::Write;
         let log_line = format!(
             "[{}] [{}] [{}] {}\n",
-            entry.time, log_level::journal_field(entry.log_type, entry.outcome), entry.module, entry.message
+            entry.time,
+            log_level::journal_field(entry.log_type, entry.outcome),
+            entry.module,
+            entry.message
         );
         let _ = file.write_all(log_line.as_bytes());
     }
@@ -3982,7 +3988,10 @@ fn save_config(
     mut new_cfg: AppConfig,
 ) -> Result<(), String> {
     config_model::normalize_traffic_monitor(&mut new_cfg);
-    new_cfg.log_level = log_level::normalize(&new_cfg.log_level).0.as_str().to_string();
+    new_cfg.log_level = log_level::normalize(&new_cfg.log_level)
+        .0
+        .as_str()
+        .to_string();
     new_cfg.tray.validate()?;
     if new_cfg.android_notification_mode != "separate" {
         new_cfg.android_notification_mode = default_android_notification_mode();
@@ -6305,9 +6314,11 @@ async fn manual_login(
         control: &state.login_progress,
         app: &app,
     };
-    let result = network_rules::with_rules(network_rules::current(),
+    let result = network_rules::with_rules(
+        network_rules::current(),
         manual_login_inner(app.clone(), state.inner().clone(), request, &progress),
-    ).await;
+    )
+    .await;
     match &result {
         Ok(value) => progress.finish(value.success, &value.message),
         Err(error) => progress.finish(false, error),
@@ -7118,8 +7129,7 @@ fn schedule_month_end_check(app: &tauri::AppHandle, state: &Arc<AppState>, curre
                 "usage-alert",
                 serde_json::json!({"kind":"renewal","message":message}),
             );
-        } else if fee.is_none() || month_end::money(&balances.target_balance).is_none()
-        {
+        } else if fee.is_none() || month_end::money(&balances.target_balance).is_none() {
             rust_log(
                 &app,
                 &state,
@@ -7655,7 +7665,11 @@ async fn set_billing_mauth(
     result
 }
 
-fn schedule_network_change_readiness(app: tauri::AppHandle, state: Arc<AppState>, address_settled: bool) {
+fn schedule_network_change_readiness(
+    app: tauri::AppHandle,
+    state: Arc<AppState>,
+    address_settled: bool,
+) {
     connectivity::invalidate(&app, &state);
     network_events::record(
         &app,
@@ -7693,7 +7707,11 @@ fn schedule_network_change_readiness(app: tauri::AppHandle, state: Arc<AppState>
     let _ = app.emit("network-state-change", checking_payload);
 
     tauri::async_runtime::spawn(async move {
-        let mut ready_ip = if address_settled { get_local_ip(app.clone()) } else { String::new() };
+        let mut ready_ip = if address_settled {
+            get_local_ip(app.clone())
+        } else {
+            String::new()
+        };
         for attempt in 1..=if address_settled { 0 } else { 10 } {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             if state.network_change_generation.load(Ordering::SeqCst) != generation {
@@ -8326,7 +8344,11 @@ pub fn run() {
                 previous_tick = std::time::SystemTime::now();
                 if elapsed.as_secs() > 20 {
                     loop_state.is_suspended.store(false, Ordering::SeqCst);
-                    schedule_network_change_readiness(loop_handle.clone(), loop_state.clone(), false);
+                    schedule_network_change_readiness(
+                        loop_handle.clone(),
+                        loop_state.clone(),
+                        false,
+                    );
                     continue;
                 }
                 if loop_state.manual_login_in_progress.load(Ordering::SeqCst) {
@@ -8572,7 +8594,11 @@ pub fn run() {
                         let state = app.state::<Arc<AppState>>().inner().clone();
                         let app_handle = app.clone();
                         tauri::async_runtime::spawn(async move {
-                            network_rules::with_rules(network_rules::current(), tray_manual_login(app_handle, state)).await;
+                            network_rules::with_rules(
+                                network_rules::current(),
+                                tray_manual_login(app_handle, state),
+                            )
+                            .await;
                         });
                     } else if event.id == "pause" {
                         let state = app.state::<Arc<AppState>>();

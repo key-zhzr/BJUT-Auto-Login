@@ -677,7 +677,6 @@ body.is-desktop main {
 @media (hover: hover) and (pointer: fine) {
   body:not(.is-android) .btn-primary:hover:not(:disabled) {
     background: var(--primary-hover);
-    transform: translateY(-1px);
   }
 
   body:not(.is-android) .btn-secondary:hover:not(:disabled) {
@@ -1593,7 +1592,6 @@ button.billing-package-option {
   body:not(.is-android) .billing-payment-method:hover {
     color: var(--text-main);
     border-color: rgba(var(--primary-rgb), 0.25);
-    transform: translateY(-1px);
   }
 }
 
@@ -2741,8 +2739,10 @@ input:checked + .slider:before { transform: translateX(24px); }
   transition: background-color 150ms ease, border-color 150ms ease;
 }
 
-.diagnostic-step:hover {
-  border-color: rgba(var(--accent-rgb, var(--primary-rgb)), 0.28);
+@media (hover: hover) and (pointer: fine) {
+  body:not(.is-android) .diagnostic-step:hover {
+    border-color: rgba(var(--accent-rgb, var(--primary-rgb)), 0.28);
+  }
 }
 
 .account-health-info,
@@ -2791,10 +2791,12 @@ input:checked + .slider:before { transform: translateX(24px); }
   width: 16px;
   height: 16px;
 }
-.diagnostic-info-icon-btn:hover {
-  background: rgba(var(--accent-rgb, var(--primary-rgb)), 0.14);
-  border-color: rgba(var(--accent-rgb, var(--primary-rgb)), 0.34);
-  color: var(--accent-color, var(--primary-color));
+@media (hover: hover) and (pointer: fine) {
+  body:not(.is-android) .diagnostic-info-icon-btn:hover {
+    background: rgba(var(--accent-rgb, var(--primary-rgb)), 0.14);
+    border-color: rgba(var(--accent-rgb, var(--primary-rgb)), 0.34);
+    color: var(--accent-color, var(--primary-color));
+  }
 }
 .diagnostic-info-icon-btn:active {
   transform: scale(0.94);
@@ -6157,52 +6159,84 @@ body #onboarding-dialog.modal-overlay.onboarding-overlay {
   backdrop-filter: none !important;
 }
 
+#onboarding-dialog .onboarding-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: auto;
+}
+
+#onboarding-dialog .onboarding-scrim-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#onboarding-dialog .onboarding-scrim-path {
+  fill: rgba(15, 23, 42, 0.44);
+  transition: opacity 180ms ease;
+}
+
+:root[data-color-scheme="dark"] #onboarding-dialog .onboarding-scrim-path {
+  fill: rgba(2, 6, 23, 0.64);
+}
+
+#onboarding-dialog.hidden .onboarding-scrim-path {
+  opacity: 0;
+}
+
 #onboarding-dialog .onboarding-spotlight {
   position: fixed;
+  top: 0;
+  left: 0;
   z-index: 1;
   border-radius: 12px;
   border: 2px solid var(--accent-color, var(--primary-color));
   background: transparent;
-  box-shadow:
-    0 0 0 9999px rgba(15, 23, 42, 0.44),
-    0 0 0 5px rgba(var(--accent-rgb, var(--primary-rgb)), 0.24),
-    0 10px 26px rgba(var(--accent-rgb, var(--primary-rgb)), 0.22);
+  box-shadow: 0 0 0 4px rgba(var(--accent-rgb, var(--primary-rgb)), 0.22);
   cursor: pointer;
-  animation: onboardingSpotlightPulse 2.2s ease-in-out infinite;
+  animation: none;
+  will-change: transform;
+  transform-origin: center center;
 }
 
-:root[data-color-scheme="dark"] #onboarding-dialog .onboarding-spotlight {
-  box-shadow:
-    0 0 0 9999px rgba(2, 6, 23, 0.64),
-    0 0 0 5px rgba(var(--accent-rgb, var(--primary-rgb)), 0.3),
-    0 10px 28px rgba(0, 0, 0, 0.46);
+#onboarding-dialog .onboarding-spotlight::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  border: 2px solid rgba(var(--accent-rgb, var(--primary-rgb)), 0.42);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: onboardingSpotlightRingPulse 2.2s ease-in-out infinite;
 }
 
-#onboarding-dialog[data-positioned="true"] .onboarding-spotlight {
+body:not(.is-android) #onboarding-dialog[data-positioned="true"] .onboarding-spotlight {
   transition:
-    left 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    top 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    height 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-radius 240ms ease;
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+body.is-android #onboarding-dialog[data-positioned="true"] .onboarding-spotlight {
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease;
 }
 
 #onboarding-dialog.hidden .onboarding-spotlight {
   opacity: 0;
 }
 
-@keyframes onboardingSpotlightPulse {
+@keyframes onboardingSpotlightRingPulse {
   0%, 100% {
-    box-shadow:
-      0 0 0 9999px rgba(15, 23, 42, 0.44),
-      0 0 0 4px rgba(var(--accent-rgb, var(--primary-rgb)), 0.22),
-      0 8px 22px rgba(var(--accent-rgb, var(--primary-rgb)), 0.18);
+    opacity: 0.72;
+    transform: scale3d(1, 1, 1);
   }
   50% {
-    box-shadow:
-      0 0 0 9999px rgba(15, 23, 42, 0.44),
-      0 0 0 8px rgba(var(--accent-rgb, var(--primary-rgb)), 0.34),
-      0 12px 30px rgba(var(--accent-rgb, var(--primary-rgb)), 0.3);
+    opacity: 0;
+    transform: scale3d(1.06, 1.12, 1);
   }
 }
 
@@ -6210,6 +6244,8 @@ body #onboarding-dialog.modal-overlay.onboarding-overlay {
   --onboarding-surface: var(--theme-card-solid, #ffffff);
   --onboarding-arrow-border: color-mix(in srgb, var(--accent-color, var(--primary-color)) 32%, var(--theme-border-strong, rgba(148, 163, 184, 0.36)));
   position: fixed;
+  top: 0;
+  left: 0;
   z-index: 2;
   margin: 0;
   width: min(382px, calc(100vw - 24px));
@@ -6222,6 +6258,17 @@ body #onboarding-dialog.modal-overlay.onboarding-overlay {
   box-shadow:
     0 20px 44px rgba(15, 23, 42, 0.2),
     0 4px 14px rgba(15, 23, 42, 0.08);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  will-change: transform;
+  contain: layout style;
+  transform: translate3d(var(--onboarding-x, 0px), var(--onboarding-y, 0px), 0) scale(1);
+  transition: none;
+}
+
+#onboarding-dialog.hidden .presentation-dialog.onboarding-dialog {
+  transform: translate3d(var(--onboarding-x, 0px), calc(var(--onboarding-y, 0px) + 14px), 0) scale(0.96);
+  opacity: 0;
 }
 
 :root[data-color-scheme="dark"] #onboarding-dialog .presentation-dialog.onboarding-dialog {
@@ -6233,14 +6280,28 @@ body #onboarding-dialog.modal-overlay.onboarding-overlay {
 
 #onboarding-dialog[data-positioned="true"] .presentation-dialog.onboarding-dialog {
   transition:
-    left 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    top 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
 }
 
 .onboarding-body {
   max-height: calc(100dvh - 108px);
   overflow-y: auto;
+}
+
+.onboarding-step-card.is-step-entering {
+  animation: onboardingCardEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes onboardingCardEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 .onboarding-header {
@@ -6470,15 +6531,13 @@ body #onboarding-dialog.modal-overlay.onboarding-overlay {
 
 .onboarding-arrow-caret {
   display: block;
-  filter: drop-shadow(0 -2px 4px rgba(15, 23, 42, 0.08));
 }
 
 .onboarding-arrow-indicator {
   position: absolute;
   top: -15px;
   left: 50%;
-  transform: translateX(-50%);
-  filter: drop-shadow(0 1px 4px rgba(var(--accent-rgb, var(--primary-rgb)), 0.38));
+  transform: translate3d(-50%, 0, 0);
   animation: onboardingArrowNudgeY 1.5s ease-in-out infinite;
 }
 
@@ -6490,40 +6549,164 @@ body #onboarding-dialog.modal-overlay.onboarding-overlay {
 .onboarding-dialog[data-placement="bottom"] .onboarding-arrow {
   left: var(--onboarding-arrow-x, 50%);
   top: -11px;
-  transform: translateX(-50%);
+  transform: translate3d(-50%, 0, 0);
 }
 
 .onboarding-dialog[data-placement="top"] .onboarding-arrow {
   left: var(--onboarding-arrow-x, 50%);
   bottom: -11px;
-  transform: translateX(-50%) rotate(180deg);
+  transform: translate3d(-50%, 0, 0) rotate(180deg);
 }
 
 .onboarding-dialog[data-placement="right"] .onboarding-arrow {
   top: var(--onboarding-arrow-y, 50%);
   left: -15px;
-  transform: translateY(-50%) rotate(-90deg);
+  transform: translate3d(0, -50%, 0) rotate(-90deg);
 }
 
 .onboarding-dialog[data-placement="left"] .onboarding-arrow {
   top: var(--onboarding-arrow-y, 50%);
   right: -15px;
-  transform: translateY(-50%) rotate(90deg);
+  transform: translate3d(0, -50%, 0) rotate(90deg);
 }
 
 @keyframes onboardingArrowNudgeY {
   0%, 100% {
-    transform: translateX(-50%) translateY(0);
+    transform: translate3d(-50%, 0, 0);
   }
   50% {
-    transform: translateX(-50%) translateY(-3px);
+    transform: translate3d(-50%, -3px, 0);
   }
 }
 
+/* Pause-and-resume floating onboarding progress capsule */
+.onboarding-floating-resume {
+  position: fixed;
+  z-index: 3600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.56rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent-color, var(--primary-color)) 32%, var(--theme-border-strong, var(--card-border)));
+  background: var(--theme-card-solid, var(--card-bg, #ffffff));
+  color: var(--theme-text, var(--text-main));
+  box-shadow:
+    0 12px 30px rgba(15, 23, 42, 0.16),
+    0 2px 8px rgba(15, 23, 42, 0.08);
+  transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: onboardingCardEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+:root[data-theme="winui"] .onboarding-floating-resume {
+  border-radius: var(--win-radius-overlay, 12px);
+}
+
+:root[data-color-scheme="dark"] .onboarding-floating-resume {
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.44),
+    0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+.onboarding-floating-resume[hidden] {
+  display: none !important;
+}
+
+body.is-desktop .onboarding-floating-resume {
+  right: 24px;
+  bottom: 20px;
+  max-width: min(460px, calc(100vw - 48px));
+}
+
+body:not(.is-desktop) .onboarding-floating-resume {
+  left: 50%;
+  bottom: calc(5.1rem + var(--safe-bottom));
+  transform: translate3d(-50%, 0, 0);
+  width: min(382px, calc(100vw - 24px));
+}
+
+body.is-android.keyboard-open .onboarding-floating-resume {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.onboarding-floating-info {
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.onboarding-floating-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(var(--accent-rgb, var(--primary-rgb)), 0.12);
+  color: var(--accent-color, var(--primary-color));
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.onboarding-floating-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--theme-text, var(--text-main));
+}
+
+.onboarding-floating-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.36rem;
+  flex: 0 0 auto;
+}
+
+:root[data-theme] #onboarding-floating-resume .onboarding-floating-actions .btn-sm {
+  min-height: 30px;
+  padding: 0.22rem 0.62rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
+:root[data-theme="winui"] #onboarding-floating-resume .onboarding-floating-actions .btn-sm {
+  border-radius: var(--theme-control-radius, 6px);
+}
+
+.onboarding-floating-close {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--theme-subtle-bg, rgba(148, 163, 184, 0.14));
+  color: var(--theme-text-muted, var(--text-muted));
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  #onboarding-dialog .onboarding-scrim-path,
   #onboarding-dialog .onboarding-spotlight,
+  #onboarding-dialog .onboarding-spotlight::after,
   #onboarding-dialog[data-positioned="true"] .onboarding-spotlight,
   #onboarding-dialog[data-positioned="true"] .presentation-dialog.onboarding-dialog,
+  .onboarding-step-card.is-step-entering,
+  .onboarding-floating-resume,
   .onboarding-arrow-indicator {
     animation: none !important;
     transition: none !important;

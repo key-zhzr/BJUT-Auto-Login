@@ -736,7 +736,7 @@ class OverflowMenuInstance {
     const { subcard, inner, chevronEl, bodyEl, ownerTrigger } = active;
     this.activeSubcard = null;
 
-    subcard.classList.remove('is-open', 'is-closing', 'is-morphing');
+    subcard.classList.remove('is-open', 'is-closing', 'is-morphing', 'is-scrollable');
     const ss = subcard.style;
     ss.left = '';
     ss.top = '';
@@ -750,6 +750,8 @@ class OverflowMenuInstance {
     ss.transform = '';
     ss.opacity = '';
     ss.boxShadow = '';
+    ss.removeProperty('--menu-pad-right-rest');
+    ss.removeProperty('--menu-pad-right-morph');
     inner.style.width = '';
     inner.style.transform = '';
     if (chevronEl) chevronEl.style.transform = '';
@@ -828,6 +830,7 @@ class OverflowMenuInstance {
     const prevMinW = subcard.style.minWidth;
     const prevMaxW = subcard.style.maxWidth;
     const prevMaxH = subcard.style.maxHeight;
+    const prevOverflowY = subcard.style.overflowY;
     const prevTransform = subcard.style.transform;
     const prevInnerW = inner.style.width;
     const prevInnerTransform = inner.style.transform;
@@ -849,11 +852,30 @@ class OverflowMenuInstance {
     const targetHeight = Math.round(clamp(naturalH, Math.max(ownerHeight + cardInset * 2, 76), availableH));
     const isScrollable = naturalH > targetHeight + 1;
 
+    subcard.classList.toggle('is-scrollable', isScrollable);
+    if (!subcard.classList.contains('is-morphing')) {
+      let scrollbarW = 0;
+      if (isScrollable) {
+        subcard.style.width = `${targetWidth}px`;
+        subcard.style.height = `${targetHeight}px`;
+        subcard.style.overflowY = 'auto';
+        scrollbarW = Math.max(0, Math.round(subcard.offsetWidth - subcard.clientWidth - borderX));
+      }
+      const csInner = getComputedStyle(inner);
+      const basePadRight = Math.max(0, Math.round(Number.parseFloat(csInner.paddingLeft) || cardInset));
+      const minGap = 4;
+      const restPadRight = isScrollable ? Math.max(minGap, basePadRight - scrollbarW) : basePadRight;
+      const morphPadRight = isScrollable ? restPadRight + scrollbarW : basePadRight;
+      subcard.style.setProperty('--menu-pad-right-rest', `${restPadRight}px`);
+      subcard.style.setProperty('--menu-pad-right-morph', `${morphPadRight}px`);
+    }
+
     subcard.style.minWidth = prevMinW;
     subcard.style.maxWidth = prevMaxW;
     subcard.style.maxHeight = prevMaxH || `${availableH}px`;
     subcard.style.width = prevW;
     subcard.style.height = prevH;
+    subcard.style.overflowY = prevOverflowY;
     subcard.style.transform = prevTransform;
     inner.style.width = prevInnerW;
     inner.style.transform = prevInnerTransform;
@@ -1149,7 +1171,7 @@ class OverflowMenuInstance {
     this.clearTriggerInlineStyles();
     this.anchor.classList.remove('is-trigger-hidden', 'covers-anchor', 'closing');
     this.trigger.classList.remove('is-open');
-    this.menu.classList.remove('is-open', 'is-closing', 'opens-up', 'covers-anchor');
+    this.menu.classList.remove('is-open', 'is-closing', 'opens-up', 'covers-anchor', 'is-scrollable');
     if (this.usePopover && this.menu.matches(':popover-open')) {
       try {
         (this.menu as HTMLElement & { hidePopover: () => void }).hidePopover();
@@ -1165,6 +1187,8 @@ class OverflowMenuInstance {
     this.menu.style.bottom = '';
     this.menu.style.maxHeight = '';
     this.menu.style.touchAction = '';
+    this.menu.style.removeProperty('--menu-pad-right-rest');
+    this.menu.style.removeProperty('--menu-pad-right-morph');
     this.layoutMetrics = null;
     this.onDidClose?.(this);
   }
@@ -1200,14 +1224,35 @@ class OverflowMenuInstance {
 
     const measuredRect = this.menu.getBoundingClientRect();
     const cs = getComputedStyle(this.menu);
-    const padX = (Number.parseFloat(cs.paddingLeft) || 0) + (Number.parseFloat(cs.paddingRight) || 0);
+    const padLeft = Math.max(0, Math.round(Number.parseFloat(cs.paddingLeft) || 8));
     const borderX = (Number.parseFloat(cs.borderLeftWidth) || 0) + (Number.parseFloat(cs.borderRightWidth) || 0);
     const borderY = (Number.parseFloat(cs.borderTopWidth) || 0) + (Number.parseFloat(cs.borderBottomWidth) || 0);
     const naturalHeight = Math.ceil(Math.max(measuredRect.height, this.menu.scrollHeight + borderY));
     const cardWidth = Math.round(clamp(measuredRect.width || 212, 200, Math.min(286, vpWidth - pad * 2)));
     const cardHeight = Math.round(clamp(naturalHeight, Math.max(44, triggerRect.height), availableHeight));
-    const contentWidth = Math.max(0, cardWidth - padX - borderX);
     const isScrollable = naturalHeight > cardHeight + 1;
+
+    this.menu.classList.toggle('is-scrollable', isScrollable);
+    let effectiveMorphPadRight = padLeft;
+    if (!this.menu.classList.contains('is-morphing')) {
+      let scrollbarW = 0;
+      if (isScrollable) {
+        this.menu.style.width = `${cardWidth}px`;
+        this.menu.style.maxHeight = `${cardHeight}px`;
+        scrollbarW = Math.max(0, Math.round(this.menu.offsetWidth - this.menu.clientWidth - borderX));
+      }
+      const basePadRight = padLeft;
+      const minGap = 4;
+      const restPadRight = isScrollable ? Math.max(minGap, basePadRight - scrollbarW) : basePadRight;
+      const morphPadRight = isScrollable ? restPadRight + scrollbarW : basePadRight;
+      effectiveMorphPadRight = morphPadRight;
+      this.menu.style.setProperty('--menu-pad-right-rest', `${restPadRight}px`);
+      this.menu.style.setProperty('--menu-pad-right-morph', `${morphPadRight}px`);
+    } else {
+      const morphVar = Number.parseFloat(this.menu.style.getPropertyValue('--menu-pad-right-morph'));
+      if (Number.isFinite(morphVar)) effectiveMorphPadRight = morphVar;
+    }
+    const contentWidth = Math.max(0, cardWidth - padLeft - effectiveMorphPadRight - borderX);
 
     const maxLeft = Math.max(vpLeft + pad, vpRight - pad - cardWidth);
     const cardLeft = Math.round(clamp(alignRight - cardWidth, vpLeft + pad, maxLeft));

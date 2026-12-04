@@ -20,10 +20,7 @@ pub(super) async fn run_network_diagnostics(
     network_rules::with_rules(network_rules::current(), diagnose_under_rules(app, run_id)).await
 }
 
-async fn diagnose_under_rules(
-    app: tauri::AppHandle,
-    run_id: Option<String>,
-) -> DiagnosticReport {
+async fn diagnose_under_rules(app: tauri::AppHandle, run_id: Option<String>) -> DiagnosticReport {
     let deadline = Deadline::now() + DIAGNOSTIC_BUDGET;
     let generation = app
         .state::<Arc<AppState>>()
