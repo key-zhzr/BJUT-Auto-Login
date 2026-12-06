@@ -1126,8 +1126,8 @@ fn write_clipboard(text: String) -> Result<(), String> {
 
 use config_model::{
     default_accent_color, default_android_notification_mode, default_balance_alert_threshold,
-    default_color_mode, default_flow_alert_threshold, default_theme, default_vpn_compatibility,
-    Account, AppConfig, NetworkProfile,
+    default_color_mode, default_flow_alert_threshold, default_theme, default_update_channel,
+    default_update_check_interval, default_vpn_compatibility, Account, AppConfig, NetworkProfile,
 };
 use network_trust::{
     evaluate_network_trust, is_campus_local_ip, is_known_campus_ssid, normalize_trust_lists,
@@ -1408,6 +1408,7 @@ struct AppState {
     network_progress: network_progress::Control,
     auto_login_paused_until: std::sync::atomic::AtomicI64,
     usage_alert_history: Mutex<HashMap<String, String>>,
+    update_check: UpdateCheckControl,
     update_download: UpdateDownloadControl,
     billing_fetch_lock: tokio::sync::Mutex<()>,
     billing_sessions: Mutex<billing::BillingSessionPool>,
@@ -1426,10 +1427,31 @@ struct AppState {
 }
 
 #[derive(Default)]
+struct UpdateCheckControl {
+    generation: AtomicU64,
+    cancelled: AtomicBool,
+    cancel_notify: tokio::sync::Notify,
+}
+
+impl UpdateCheckControl {
+    fn begin(&self) -> u64 {
+        self.cancelled.store(false, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.cancel_notify.notify_waiters();
+    }
+}
+
+#[derive(Default)]
 struct UpdateDownloadControl {
     active: AtomicBool,
     paused: AtomicBool,
     cancelled: AtomicBool,
+    cancel_notify: tokio::sync::Notify,
 }
 
 struct UpdateDownloadGuard<'a>(&'a UpdateDownloadControl);
@@ -2624,7 +2646,19 @@ fn official_release_tags_from_atom(atom: &str) -> Vec<String> {
 }
 
 #[tauri::command]
-async fn fetch_official_release_tags() -> Result<Vec<String>, String> {
+fn begin_update_check(state: tauri::State<'_, Arc<AppState>>) -> u64 {
+    state.update_check.begin()
+}
+
+#[tauri::command]
+fn cancel_update_check(state: tauri::State<'_, Arc<AppState>>) {
+    state.update_check.cancel();
+}
+
+#[tauri::command]
+async fn fetch_official_release_tags(
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<Vec<String>, String> {
     const RELEASES_ATOM_URL: &str = "https://github.com/key-zhzr/BJUT-Auto-Login/releases.atom";
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::limited(5))
@@ -2636,26 +2670,35 @@ async fn fetch_official_release_tags() -> Result<Vec<String>, String> {
         .use_rustls_tls()
         .build()
         .map_err(|error| error.to_string())?;
-    let response = client
-        .get(RELEASES_ATOM_URL)
-        .header(
-            reqwest::header::ACCEPT,
-            "application/atom+xml, application/xml;q=0.9",
-        )
-        .header(reqwest::header::CACHE_CONTROL, "no-cache")
-        .send()
-        .await
-        .map_err(|error| format!("读取 GitHub 官方发布订阅失败：{error}"))?;
+    let response = race_cancel(
+        &state.update_check.cancelled,
+        &state.update_check.cancel_notify,
+        UPDATE_CHECK_CANCELLED,
+        client
+            .get(RELEASES_ATOM_URL)
+            .header(
+                reqwest::header::ACCEPT,
+                "application/atom+xml, application/xml;q=0.9",
+            )
+            .header(reqwest::header::CACHE_CONTROL, "no-cache")
+            .send(),
+    )
+    .await?
+    .map_err(|error| format!("读取 GitHub 官方发布订阅失败：{error}"))?;
     if !response.status().is_success() {
         return Err(format!(
             "GitHub 官方发布订阅返回 HTTP {}",
             response.status()
         ));
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| format!("读取 GitHub 官方发布订阅失败：{error}"))?;
+    let bytes = race_cancel(
+        &state.update_check.cancelled,
+        &state.update_check.cancel_notify,
+        UPDATE_CHECK_CANCELLED,
+        response.bytes(),
+    )
+    .await?
+    .map_err(|error| format!("读取 GitHub 官方发布订阅失败：{error}"))?;
     if bytes.len() > 2 * 1024 * 1024 {
         return Err("GitHub 官方发布订阅大小异常".to_string());
     }
@@ -2674,7 +2717,10 @@ async fn get_release_asset_size(url: String) -> Result<Option<u64>, String> {
 }
 
 #[tauri::command]
-async fn fetch_official_update_manifest(url: String) -> Result<serde_json::Value, String> {
+async fn fetch_official_update_manifest(
+    state: tauri::State<'_, Arc<AppState>>,
+    url: String,
+) -> Result<serde_json::Value, String> {
     let endpoint = reqwest::Url::parse(&url).map_err(|error| error.to_string())?;
     if !is_official_update_manifest_endpoint(&endpoint) {
         return Err("拒绝读取非官方 GitHub 更新清单".to_string());
@@ -2689,23 +2735,32 @@ async fn fetch_official_update_manifest(url: String) -> Result<serde_json::Value
         .use_rustls_tls()
         .build()
         .map_err(|error| error.to_string())?;
-    let response = client
-        .get(endpoint)
-        .header(reqwest::header::ACCEPT, "application/json")
-        .header(reqwest::header::CACHE_CONTROL, "no-cache")
-        .send()
-        .await
-        .map_err(|error| format!("读取 GitHub 官方更新清单失败：{error}"))?;
+    let response = race_cancel(
+        &state.update_check.cancelled,
+        &state.update_check.cancel_notify,
+        UPDATE_CHECK_CANCELLED,
+        client
+            .get(endpoint)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .header(reqwest::header::CACHE_CONTROL, "no-cache")
+            .send(),
+    )
+    .await?
+    .map_err(|error| format!("读取 GitHub 官方更新清单失败：{error}"))?;
     if !response.status().is_success() {
         return Err(format!(
             "GitHub 官方更新清单返回 HTTP {}",
             response.status()
         ));
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| format!("读取 GitHub 官方更新清单失败：{error}"))?;
+    let bytes = race_cancel(
+        &state.update_check.cancelled,
+        &state.update_check.cancel_notify,
+        UPDATE_CHECK_CANCELLED,
+        response.bytes(),
+    )
+    .await?
+    .map_err(|error| format!("读取 GitHub 官方更新清单失败：{error}"))?;
     if bytes.len() > 512 * 1024 {
         return Err("GitHub 官方更新清单大小异常".to_string());
     }
@@ -2766,8 +2821,43 @@ fn launch_update_installer(_app: &tauri::AppHandle, _path: &std::path::Path) -> 
     Err("iOS 版本不支持应用内安装，请使用快捷指令更新".to_string())
 }
 
+const UPDATE_CHECK_CANCELLED: &str = "UPDATE_CHECK_CANCELLED";
 const UPDATE_DOWNLOAD_CANCELLED: &str = "更新包下载已停止";
 const MAX_UPDATE_DOWNLOAD_BYTES: usize = 512 * 1024 * 1024;
+
+async fn wait_cancelled(cancelled: &AtomicBool, notify: &tokio::sync::Notify) {
+    loop {
+        let notified = notify.notified();
+        tokio::pin!(notified);
+        if cancelled.load(Ordering::SeqCst) {
+            return;
+        }
+        notified.await;
+    }
+}
+
+async fn race_cancel<T>(
+    cancelled: &AtomicBool,
+    notify: &tokio::sync::Notify,
+    cancel_err: &str,
+    fut: impl std::future::Future<Output = T>,
+) -> Result<T, String> {
+    use futures_util::future::{select, Either};
+
+    let fut = std::pin::pin!(fut);
+    let cancel_fut = std::pin::pin!(wait_cancelled(cancelled, notify));
+    match select(fut, cancel_fut).await {
+        Either::Left((output, _)) => Ok(output),
+        Either::Right(((), _)) => Err(cancel_err.to_string()),
+    }
+}
+
+fn emit_update_download_cancelled(app: &tauri::AppHandle, received: u64, total: Option<u64>) {
+    let _ = app.emit(
+        "update-progress",
+        serde_json::json!({"status": "cancelled", "received": received, "total": total}),
+    );
+}
 
 async fn controlled_update_download(
     app: &tauri::AppHandle,
@@ -2785,12 +2875,23 @@ async fn controlled_update_download(
         .use_rustls_tls()
         .build()
         .map_err(|error| error.to_string())?;
-    let response = client
-        .get(url)
-        .header(reqwest::header::ACCEPT, "application/octet-stream")
-        .send()
-        .await
-        .map_err(|error| format!("更新下载连接失败：{error}"))?;
+    let response = match race_cancel(
+        &control.cancelled,
+        &control.cancel_notify,
+        UPDATE_DOWNLOAD_CANCELLED,
+        client
+            .get(url)
+            .header(reqwest::header::ACCEPT, "application/octet-stream")
+            .send(),
+    )
+    .await
+    {
+        Ok(res) => res.map_err(|error| format!("更新下载连接失败：{error}"))?,
+        Err(cancelled_err) => {
+            emit_update_download_cancelled(app, 0, None);
+            return Err(cancelled_err);
+        }
+    };
     if !response.status().is_success() {
         return Err(format!("更新下载失败：HTTP {}", response.status()));
     }
@@ -2809,22 +2910,35 @@ async fn controlled_update_download(
     while let Some(chunk) = {
         while control.paused.load(Ordering::SeqCst) {
             if control.cancelled.load(Ordering::SeqCst) {
-                let _ = app.emit(
-                    "update-progress",
-                    serde_json::json!({"status": "cancelled", "received": received, "total": total}),
-                );
+                emit_update_download_cancelled(app, received, total);
                 return Err(UPDATE_DOWNLOAD_CANCELLED.to_string());
             }
-            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            if let Err(cancelled_err) = race_cancel(
+                &control.cancelled,
+                &control.cancel_notify,
+                UPDATE_DOWNLOAD_CANCELLED,
+                tokio::time::sleep(std::time::Duration::from_millis(120)),
+            )
+            .await
+            {
+                emit_update_download_cancelled(app, received, total);
+                return Err(cancelled_err);
+            }
         }
-        if control.cancelled.load(Ordering::SeqCst) {
-            let _ = app.emit(
-                "update-progress",
-                serde_json::json!({"status": "cancelled", "received": received, "total": total}),
-            );
-            return Err(UPDATE_DOWNLOAD_CANCELLED.to_string());
+        match race_cancel(
+            &control.cancelled,
+            &control.cancel_notify,
+            UPDATE_DOWNLOAD_CANCELLED,
+            stream.next(),
+        )
+        .await
+        {
+            Ok(item) => item,
+            Err(cancelled_err) => {
+                emit_update_download_cancelled(app, received, total);
+                return Err(cancelled_err);
+            }
         }
-        stream.next().await
     } {
         let chunk = chunk.map_err(|error| format!("读取更新包失败：{error}"))?;
         received = received.saturating_add(chunk.len() as u64);
@@ -2900,6 +3014,7 @@ fn control_update_download(
                 .cancelled
                 .store(true, Ordering::SeqCst);
             state.update_download.paused.store(false, Ordering::SeqCst);
+            state.update_download.cancel_notify.notify_waiters();
             let _ = app.emit("update-progress", serde_json::json!({"status": "stopping"}));
         }
         _ => return Err("不支持的更新下载控制操作".to_string()),
@@ -2947,6 +3062,31 @@ async fn download_and_install_update(
 }
 
 #[cfg(desktop)]
+async fn check_desktop_update_cancellable(
+    app: &tauri::AppHandle,
+    control: &UpdateDownloadControl,
+    updater: tauri_plugin_updater::Updater,
+    missing_message: &str,
+) -> Result<tauri_plugin_updater::Update, String> {
+    match race_cancel(
+        &control.cancelled,
+        &control.cancel_notify,
+        UPDATE_DOWNLOAD_CANCELLED,
+        updater.check(),
+    )
+    .await
+    {
+        Ok(res) => res
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| missing_message.to_string()),
+        Err(cancelled_err) => {
+            emit_update_download_cancelled(app, 0, None);
+            Err(cancelled_err)
+        }
+    }
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 async fn download_and_install_update(
     app: tauri::AppHandle,
@@ -2961,6 +3101,7 @@ async fn download_and_install_update(
     {
         return Err("拒绝使用非官方签名更新清单".to_string());
     }
+    let _download_guard = state.update_download.begin()?;
     let updater = app
         .updater_builder()
         .endpoints(vec![endpoint])
@@ -2970,11 +3111,13 @@ async fn download_and_install_update(
         .version_comparator(|current, remote| !remote.version.cmp_precedence(&current).is_lt())
         .build()
         .map_err(|error| error.to_string())?;
-    let update = updater
-        .check()
-        .await
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "签名更新清单未提供适用于当前设备的新版本".to_string())?;
+    let update = check_desktop_update_cancellable(
+        &app,
+        &state.update_download,
+        updater,
+        "签名更新清单未提供适用于当前设备的新版本",
+    )
+    .await?;
     // Match the frontend check using the manifest just fetched for installation.
     // The plugin's comparator cannot see custom fields until it returns Update.
     let candidate = update
@@ -2988,7 +3131,6 @@ async fn download_and_install_update(
     ) {
         return Err("签名更新清单未提供比当前应用更新的版本或构建".into());
     }
-    let _download_guard = state.update_download.begin()?;
     let bytes =
         controlled_update_download(&app, &state.update_download, update.download_url.clone())
             .await?;
@@ -3029,6 +3171,7 @@ async fn reinstall_current_version(
     {
         return Err("拒绝使用非官方签名更新清单".to_string());
     }
+    let _download_guard = state.update_download.begin()?;
     let updater = app
         .updater_builder()
         .endpoints(vec![endpoint])
@@ -3036,12 +3179,13 @@ async fn reinstall_current_version(
         .version_comparator(|current, remote| remote.version == current)
         .build()
         .map_err(|error| error.to_string())?;
-    let update = updater
-        .check()
-        .await
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "签名更新清单不是当前应用版本，已拒绝重新安装".to_string())?;
-    let _download_guard = state.update_download.begin()?;
+    let update = check_desktop_update_cancellable(
+        &app,
+        &state.update_download,
+        updater,
+        "签名更新清单不是当前应用版本，已拒绝重新安装",
+    )
+    .await?;
     let bytes =
         controlled_update_download(&app, &state.update_download, update.download_url.clone())
             .await?;
@@ -4009,12 +4153,24 @@ fn save_config(
     if !matches!(new_cfg.color_mode.as_str(), "system" | "dark" | "light") {
         new_cfg.color_mode = default_color_mode();
     }
+    if new_cfg.update_channel != "prerelease" {
+        new_cfg.update_channel = default_update_channel();
+    }
+    if !matches!(
+        new_cfg.update_check_interval.as_str(),
+        "startup" | "daily" | "weekly"
+    ) {
+        new_cfg.update_check_interval = default_update_check_interval();
+    }
     normalize_trust_lists(&mut new_cfg.whitelist, &mut new_cfg.blacklist);
     let previous_cfg = {
         let state_cfg = state.config.read().unwrap();
         fill_missing_passwords(&mut new_cfg, &state_cfg);
         state_cfg.clone()
     };
+    new_cfg.last_update_check_at = new_cfg
+        .last_update_check_at
+        .max(previous_cfg.last_update_check_at);
     let billing_credentials_changed = previous_cfg.accounts.len() != new_cfg.accounts.len()
         || previous_cfg.accounts.iter().any(|before| {
             new_cfg
@@ -8241,6 +8397,10 @@ pub fn run() {
                 android_notify_network_status: true,
                 android_notify_login_results: true,
                 android_notify_background_errors: true,
+                update_channel: default_update_channel(),
+                auto_check_updates: true,
+                update_check_interval: default_update_check_interval(),
+                last_update_check_at: 0,
                 campus_service_sessions: Vec::new(),
                 recharge_transactions: recharge_state::RechargeJournal::default(),
             }),
@@ -8275,6 +8435,7 @@ pub fn run() {
             })),
             auto_login_paused_until: std::sync::atomic::AtomicI64::new(0),
             usage_alert_history: Mutex::new(HashMap::new()),
+            update_check: UpdateCheckControl::default(),
             update_download: UpdateDownloadControl::default(),
             billing_fetch_lock: tokio::sync::Mutex::new(()),
             billing_sessions: Mutex::new(billing::BillingSessionPool::default()),
@@ -8736,6 +8897,7 @@ pub fn run() {
             logout_current_campus_session,
             get_user_info,
             billing_commands::get_remaining_flow,
+            billing_commands::get_dashboard_billing_snapshot,
             discover_current_campus_account,
             accept_discovered_campus_account,
             reject_discovered_campus_account,
@@ -8771,6 +8933,8 @@ pub fn run() {
             get_update_target,
             fetch_official_release_tags,
             fetch_official_update_manifest,
+            begin_update_check,
+            cancel_update_check,
             get_release_asset_size,
             control_update_download,
             download_and_install_update,
@@ -9216,6 +9380,10 @@ mod tests {
             android_notify_network_status: true,
             android_notify_login_results: true,
             android_notify_background_errors: true,
+            update_channel: default_update_channel(),
+            auto_check_updates: true,
+            update_check_interval: default_update_check_interval(),
+            last_update_check_at: 0,
             campus_service_sessions: vec![persisted_session],
             recharge_transactions: recharge_state::RechargeJournal::default(),
         };
@@ -9404,6 +9572,10 @@ mod tests {
         assert!(config.android_notify_network_status);
         assert!(config.android_notify_login_results);
         assert!(config.android_notify_background_errors);
+        assert_eq!(config.update_channel, "release");
+        assert!(config.auto_check_updates);
+        assert_eq!(config.update_check_interval, "daily");
+        assert_eq!(config.last_update_check_at, 0);
     }
 
     #[test]

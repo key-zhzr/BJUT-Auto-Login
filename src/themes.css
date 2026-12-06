@@ -55,61 +55,69 @@
   --theme-control-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
 }
 
-/* Basic keeps the established BJUT-AL visual language. */
+/* Basic aligns visual tokens, elevation shadows, and card geometry with FlClash. */
+:root[data-theme="basic"] {
+  --theme-card-radius: 28px;
+  --theme-panel-radius: 20px;
+  --theme-control-radius: 16px;
+  --theme-modal-radius: 32px;
+}
+
 :root[data-theme="basic"][data-color-scheme="dark"] {
-  --theme-bg: #0f172a;
-  --theme-body-bg: #0f172a;
-  --theme-nav-bg: rgba(15, 23, 42, 0.88);
-  --theme-titlebar-bg: rgba(15, 23, 42, 0.88);
-  --theme-card-bg: rgba(30, 41, 59, 0.74);
-  --theme-card-solid: #1b273b;
-  --theme-raised-bg: rgba(26, 31, 54, 0.98);
-  --theme-subtle-bg: rgba(0, 0, 0, 0.13);
-  --theme-input-bg: rgba(7, 12, 24, 0.36);
+  --theme-bg: #0e131f;
+  --theme-body-bg: #0e131f;
+  --theme-nav-bg: rgba(14, 19, 31, 0.9);
+  --theme-titlebar-bg: rgba(14, 19, 31, 0.92);
+  --theme-card-bg: rgba(25, 33, 49, 0.94);
+  --theme-card-solid: #192131;
+  --theme-raised-bg: rgba(28, 36, 52, 0.98);
+  --theme-subtle-bg: rgba(255, 255, 255, 0.045);
+  --theme-input-bg: rgba(7, 12, 24, 0.42);
   --theme-button-bg: rgba(255, 255, 255, 0.09);
   --theme-hover-bg: rgba(255, 255, 255, 0.075);
   --theme-overlay-bg: rgba(2, 5, 12, 0.58);
   --theme-code-bg: rgba(0, 0, 0, 0.22);
   --theme-scrollbar: rgba(255, 255, 255, 0.16);
   --theme-scrollbar-hover: rgba(255, 255, 255, 0.26);
-  --theme-border: rgba(255, 255, 255, 0.1);
-  --theme-border-strong: rgba(255, 255, 255, 0.2);
+  --theme-border: rgba(255, 255, 255, 0.075);
+  --theme-border-strong: rgba(255, 255, 255, 0.16);
   --theme-text: #f8fafc;
   --theme-text-muted: #94a3b8;
-  --theme-heading-gradient: linear-gradient(90deg, #ffffff, #94a3b8);
+  --theme-heading-gradient: linear-gradient(90deg, #ffffff, #a5b4cf);
   --theme-card-shadow:
-    0 4px 6px -1px rgba(0, 0, 0, 0.1),
-    0 2px 4px -1px rgba(0, 0, 0, 0.06);
-  --theme-raised-shadow: 0 18px 48px rgba(0, 0, 0, 0.44);
-  --theme-control-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+    0 1px 2px rgba(0, 0, 0, 0.5),
+    0 10px 28px -6px rgba(0, 0, 0, 0.55);
+  --theme-raised-shadow: 0 20px 52px rgba(0, 0, 0, 0.48);
+  --theme-control-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
 }
 
 :root[data-theme="basic"][data-color-scheme="light"] {
-  --theme-bg: #eef2f7;
-  --theme-body-bg: #eef2f7;
-  --theme-nav-bg: rgba(248, 250, 252, 0.9);
-  --theme-titlebar-bg: rgba(248, 250, 252, 0.92);
-  --theme-card-bg: rgba(255, 255, 255, 0.82);
-  --theme-card-solid: #f8fafc;
+  --theme-bg: #f4f6fa;
+  --theme-body-bg: #f4f6fa;
+  --theme-nav-bg: rgba(248, 250, 252, 0.92);
+  --theme-titlebar-bg: rgba(248, 250, 252, 0.94);
+  --theme-card-bg: rgba(255, 255, 255, 0.96);
+  --theme-card-solid: #ffffff;
   --theme-raised-bg: rgba(255, 255, 255, 0.98);
-  --theme-subtle-bg: rgba(30, 41, 59, 0.045);
-  --theme-input-bg: rgba(255, 255, 255, 0.88);
-  --theme-button-bg: rgba(255, 255, 255, 0.82);
+  --theme-subtle-bg: rgba(30, 41, 59, 0.04);
+  --theme-input-bg: rgba(255, 255, 255, 0.92);
+  --theme-button-bg: rgba(255, 255, 255, 0.88);
   --theme-hover-bg: rgba(15, 23, 42, 0.055);
   --theme-overlay-bg: rgba(30, 41, 59, 0.32);
   --theme-code-bg: rgba(15, 23, 42, 0.065);
   --theme-scrollbar: rgba(51, 65, 85, 0.2);
   --theme-scrollbar-hover: rgba(51, 65, 85, 0.32);
-  --theme-border: rgba(15, 23, 42, 0.1);
-  --theme-border-strong: rgba(15, 23, 42, 0.18);
+  --theme-border: rgba(15, 23, 42, 0.06);
+  --theme-border-strong: rgba(15, 23, 42, 0.14);
   --theme-text: #172033;
   --theme-text-muted: #64748b;
-  --theme-heading-gradient: linear-gradient(90deg, #0f172a, #64748b);
+  --theme-heading-gradient: linear-gradient(90deg, #0f172a, #475569);
   --theme-card-shadow:
-    0 10px 28px rgba(71, 85, 105, 0.09),
-    0 2px 5px rgba(71, 85, 105, 0.05);
+    0 0.5px 1px rgba(0, 0, 0, 0.051),
+    0 2px 6px rgba(0, 0, 0, 0.039),
+    0 12px 32px -6px rgba(0, 0, 0, 0.09);
   --theme-raised-shadow: 0 24px 62px rgba(51, 65, 85, 0.2);
-  --theme-control-shadow: 0 1px 3px rgba(51, 65, 85, 0.1);
+  --theme-control-shadow: 0 1px 3px rgba(51, 65, 85, 0.08);
 }
 
 /*
@@ -1492,11 +1500,28 @@ html:root[data-theme] {
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.14);
 }
 
-:root[data-theme]:not([data-theme="basic"]) body.is-android .custom-select-options,
-:root[data-theme] body.is-android .modal-content {
+:root[data-theme]:not([data-theme="basic"]) body.is-android .custom-select-options {
   background: var(--theme-raised-bg);
   -webkit-backdrop-filter: blur(4px) !important;
   backdrop-filter: blur(4px) !important;
+}
+
+:root[data-theme] body.is-android .modal-content {
+  background: var(--theme-raised-bg);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-theme="basic"][data-color-scheme="light"] body.is-android {
+  --theme-card-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.045),
+    0 9px 22px rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme="basic"][data-color-scheme="dark"] body.is-android {
+  --theme-card-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.3),
+    0 8px 20px rgba(0, 0, 0, 0.42);
 }
 
 :root[data-theme="apple27"] body.is-android .glass-card,
@@ -1595,32 +1620,55 @@ html:root[data-theme] {
   }
 }
 
-/* Basic uses motion for action buttons and color for menus/navigation. */
+/* Basic aligns Dashboard geometry and FlClash InkSparkle/ElasticPress motion. */
+:root[data-theme="basic"] .btn {
+  border-radius: 999px;
+}
+
+:root[data-theme="basic"] #dashboard :is(.glass-card, .status-card, .dashboard-addable-item) {
+  border-radius: 28px;
+}
+
+:root[data-theme="basic"] body:not(.is-desktop) #dashboard :is(.glass-card, .status-card, .dashboard-addable-item) {
+  border-radius: 30px;
+}
+
+:root[data-theme="basic"] .dashboard-compact-card > svg {
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+  border-radius: 12px;
+  color: var(--accent-color, var(--primary-color));
+  background: rgba(var(--primary-rgb), 0.12);
+  flex: 0 0 auto;
+  box-sizing: border-box;
+}
+
+:root[data-theme="basic"] .info-card:not(.dashboard-compact-card) > svg {
+  width: 42px;
+  height: 42px;
+  padding: 10px;
+  border-radius: 14px;
+  color: var(--accent-color, var(--primary-color));
+  background: rgba(var(--primary-rgb), 0.12);
+  flex: 0 0 auto;
+  box-sizing: border-box;
+}
+
+:root[data-theme="basic"] .info-content p {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.015em;
+}
+
 :root[data-theme="basic"] :is(
   button, [role="button"], .nav-item, .nav-tree-link,
   .custom-select-trigger, .billing-section-nav-button,
   .billing-package-option, .billing-payment-method,
   .settings-nav-item, .settings-back-button, .billing-back-button, summary
 ) {
-  transition: transform 160ms cubic-bezier(0.2, 0.7, 0.3, 1),
+  transition:
     background-color 160ms ease, border-color 160ms ease,
-    color 160ms ease, box-shadow 160ms ease, filter 160ms ease;
-}
-
-:root[data-theme="basic"] :is(
-  button, [role="button"], .nav-item, .nav-tree-link,
-  .custom-select-trigger, .billing-section-nav-button,
-  .billing-package-option, .billing-payment-method,
-  .settings-nav-item, .settings-back-button, .billing-back-button, summary
-):not(:disabled):not([aria-disabled="true"]):active {
-  transform: scale(0.978);
-  filter: brightness(0.92);
-  transition-duration: 70ms;
-}
-
-:root[data-theme="basic"] .btn:not(:disabled):not([aria-disabled="true"]):active {
-  transform: scale(0.975) translateY(1px);
-  filter: brightness(0.93);
+    color 160ms ease, box-shadow 160ms ease;
 }
 
 :root[data-theme="basic"] .custom-select:is(.open, .closing, .is-morphing) .custom-select-trigger:not(:disabled):not([aria-disabled="true"]):active {
@@ -1641,25 +1689,13 @@ html:root[data-theme] {
 }
 
 :root[data-theme="basic"] .switch:active input:not(:disabled) + .slider {
-  filter: brightness(0.90);
+  filter: brightness(0.92);
   transition-duration: 70ms;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-theme="basic"] body.is-android :is(
-    button, [role="button"], .nav-item, .nav-tree-link,
-    .custom-select-trigger, .billing-section-nav-button,
-    .billing-package-option, .billing-payment-method,
-    .settings-nav-item, .settings-back-button, .billing-back-button, summary
-  ):not(:disabled):not([aria-disabled="true"]):active {
-    filter: none;
-    opacity: 0.86;
-    transition: transform 80ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 80ms ease !important;
-  }
-
   :root[data-theme="basic"] body.is-android .switch:active input:not(:disabled) + .slider {
     filter: none;
-    opacity: 0.86;
     transition: opacity 80ms ease;
   }
 }
@@ -1715,7 +1751,7 @@ html:root[data-theme] {
 :root[data-theme="basic"] .custom-select-options[popover] {
   box-sizing: border-box;
   padding: 8px;
-  border-radius: 20px;
+  border-radius: 24px;
   max-height: 360px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: linear-gradient(155deg, rgba(255, 255, 255, 0.09) 0%, rgba(36, 39, 46, 0.70) 28%, rgba(28, 31, 38, 0.74) 100%);
@@ -1937,4 +1973,8 @@ html:root[data-theme] {
   min-height: 40px;
   padding: 0;
   border-radius: 999px;
+}
+
+:root[data-theme] :is(.page-circle-btn, .btn.page-circle-btn, .btn-primary.page-circle-btn)[hidden] {
+  display: none !important;
 }

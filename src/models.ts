@@ -53,6 +53,10 @@ export interface BackendConfig {
   android_notify_network_status?: boolean;
   android_notify_login_results?: boolean;
   android_notify_background_errors?: boolean;
+  update_channel?: string;
+  auto_check_updates?: boolean;
+  update_check_interval?: string;
+  last_update_check_at?: number;
 }
 
 export interface RechargePreview {
@@ -383,6 +387,8 @@ export interface UserInfo {
   packageDetail?: string | null;
   usedFlow?: string | null;
   billingCycle?: string | null;
+  consumeLimit?: string | null;
+  currentCycleSpend?: string | null;
   updatedAt: string;
   billingError?: string | null;
   loginHistory: BillingLoginRecord[];
@@ -402,6 +408,8 @@ export interface BillingOverview {
   package?: string | null;
   packageDetail?: string | null;
   billingCycle?: string | null;
+  consumeLimit?: string | null;
+  currentCycleSpend?: string | null;
   updatedAt: string;
   loginHistory: BillingLoginRecord[];
   onlineSessions: BillingOnlineSession[];

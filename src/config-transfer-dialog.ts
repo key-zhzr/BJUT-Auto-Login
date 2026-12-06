@@ -26,17 +26,19 @@ export function chooseConfigTransfer(mode:'import'|'export'): Promise<ConfigTran
     const overlay=document.createElement('div'); overlay.className='modal-overlay hidden'; overlay.id='config-transfer-modal';
     overlay.innerHTML=`<form class="modal-content glass-card config-transfer-dialog" role="dialog" aria-modal="true" aria-labelledby="config-transfer-title">
       <h3 id="config-transfer-title">${exporting?'导出':'导入'}配置</h3>
-      <fieldset><legend>${exporting?'导出':'导入'}内容</legend><div class="transfer-choices">
-        <label><input type="checkbox" name="settings" checked>设置</label>
-        <label><input type="checkbox" name="accounts" checked>账号密码</label>
-      </div></fieldset>
-      <fieldset><legend>${exporting?'导出':'导入'}方式</legend><div class="transfer-choices">
-        <label><input type="radio" name="method" value="clipboard" checked>剪贴板</label>
-        <label><input type="radio" name="method" value="qr">${exporting?'二维码':'扫描二维码'}</label>
-      </div></fieldset>
-      <div class="form-group"><label for="transfer-password">备份密码</label><input id="transfer-password" type="password" autocomplete="off" data-sensitive-password required></div>
-      ${exporting?'<div class="form-group"><label for="transfer-confirm">确认密码</label><input id="transfer-confirm" type="password" autocomplete="off" data-sensitive-password required></div><p class="transfer-note">至少 3 个字符，建议使用更长的密码。</p><p class="transfer-note transfer-strength" role="status" aria-live="polite"></p>':'<p class="transfer-note">填写导出时设置的备份密码。</p>'}
-      <p class="transfer-error" role="alert"></p>
+      <div class="modal-scroll-body">
+        <fieldset><legend>${exporting?'导出':'导入'}内容</legend><div class="transfer-choices">
+          <label><input type="checkbox" name="settings" checked>设置</label>
+          <label><input type="checkbox" name="accounts" checked>账号密码</label>
+        </div></fieldset>
+        <fieldset><legend>${exporting?'导出':'导入'}方式</legend><div class="transfer-choices">
+          <label><input type="radio" name="method" value="clipboard" checked>剪贴板</label>
+          <label><input type="radio" name="method" value="qr">${exporting?'二维码':'扫描二维码'}</label>
+        </div></fieldset>
+        <div class="form-group"><label for="transfer-password">备份密码</label><input id="transfer-password" type="password" autocomplete="off" data-sensitive-password required></div>
+        ${exporting?'<div class="form-group"><label for="transfer-confirm">确认密码</label><input id="transfer-confirm" type="password" autocomplete="off" data-sensitive-password required></div><p class="transfer-note">至少 3 个字符，建议使用更长的密码。</p><p class="transfer-note transfer-strength" role="status" aria-live="polite"></p>':'<p class="transfer-note">填写导出时设置的备份密码。</p>'}
+        <p class="transfer-error" role="alert"></p>
+      </div>
       <div class="modal-actions"><button class="btn btn-secondary" type="button" data-cancel>取消</button><button class="btn btn-primary" type="submit">${exporting?'导出':'导入'}</button></div>
     </form>`;
     const form=overlay.querySelector('form')!;

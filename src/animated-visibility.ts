@@ -158,8 +158,8 @@ export class AnimatedVisibility {
             opacity: startFrac,
           },
           {
-            opacity: Number((startFrac * 0.92).toFixed(3)),
-            offset: 0.46,
+            opacity: Number((startFrac * 0.85).toFixed(3)),
+            offset: 0.72,
           },
           {
             clipPath: `inset(${fullHeight.toFixed(1)}px 0px 0px 0px round ${radius})`,
@@ -220,8 +220,8 @@ export class AnimatedVisibility {
               transform: `translate3d(0, ${((1 - startFrac) * -4).toFixed(2)}px, 0)`,
             },
             {
-              opacity: Number((startFrac * 0.92).toFixed(3)),
-              offset: 0.46,
+              opacity: Number((startFrac * 0.85).toFixed(3)),
+              offset: 0.72,
             },
             {
               clipPath: `inset(0px 0px ${((1 - toFrac) * fullHeight).toFixed(1)}px 0px round ${radius})`,

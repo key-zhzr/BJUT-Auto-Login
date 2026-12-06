@@ -62,7 +62,12 @@ function canConsumeVerticalScroll(scroller: HTMLElement, dy: number): boolean {
 }
 
 function shouldIgnoreTarget(target: EventTarget | null): boolean {
-  if (document.body.classList.contains('keyboard-open') || document.documentElement.classList.contains('keyboard-open')) {
+  if (
+    document.body.classList.contains('keyboard-open')
+    || document.documentElement.classList.contains('keyboard-open')
+    || document.body.classList.contains('is-select-carried')
+    || document.getElementById('dashboard')?.classList.contains('is-widget-reordering')
+  ) {
     return true;
   }
   if (document.querySelector('.custom-select.open, .header-overflow-menu.is-open')) {
@@ -73,6 +78,23 @@ function shouldIgnoreTarget(target: EventTarget | null): boolean {
     return true;
   }
   return false;
+}
+
+function getEffectiveMaxMainScroll(mainEl: HTMLElement): number {
+  const rawMax = Math.max(0, mainEl.scrollHeight - mainEl.clientHeight);
+  if (rawMax <= EDGE_EPS) return 0;
+  // Ignore phantom overflow caused by inactive abspos sibling pages or bottom dock clearance when
+  // the currently active page fits cleanly within the visible main viewport.
+  const activePage = mainEl.querySelector<HTMLElement>(':scope > .page.active');
+  if (!activePage || activePage.id === 'logs' || mainEl.scrollTop > EDGE_EPS) return rawMax;
+  const mainRect = mainEl.getBoundingClientRect();
+  const pageRect = activePage.getBoundingClientRect();
+  const contentBottom = pageRect.bottom - mainRect.top + mainEl.scrollTop;
+  const padBottom = Number.parseFloat(getComputedStyle(mainEl).paddingBottom) || 0;
+  if (contentBottom + padBottom <= mainEl.clientHeight + 2) {
+    return 0;
+  }
+  return rawMax;
 }
 
 function readSafeAreaPx(name: string): number {
@@ -172,15 +194,17 @@ export function setupOverscrollBounce(): { reset: () => void } {
   };
 
   const updateScrollIndicator = (activate = false) => {
-    const clientHeight = mainEl.clientHeight;
-    const scrollHeight = mainEl.scrollHeight;
-    const maxScroll = Math.max(0, scrollHeight - clientHeight);
     if (
-      maxScroll <= EDGE_EPS
-      || clientHeight <= 0
-      || mainEl.classList.contains('is-page-sliding')
+      mainEl.classList.contains('is-page-sliding')
       || document.getElementById('logs')?.classList.contains('active')
     ) {
+      hideIndicatorNow();
+      return;
+    }
+    const clientHeight = mainEl.clientHeight;
+    const scrollHeight = mainEl.scrollHeight;
+    const maxScroll = getEffectiveMaxMainScroll(mainEl);
+    if (maxScroll <= EDGE_EPS || clientHeight <= 0) {
       hideIndicatorNow();
       return;
     }
@@ -429,7 +453,7 @@ export function setupOverscrollBounce(): { reset: () => void } {
       }
       const dt = lastTime ? Math.min((now - lastTime) / 1000, 0.04) : 1 / 60;
       lastTime = now;
-      const maxMainScroll = Math.max(0, mainEl.scrollHeight - mainEl.clientHeight);
+      const maxMainScroll = getEffectiveMaxMainScroll(mainEl);
       const nextTop = mainEl.scrollTop + scrollVel * dt;
       scrollVel *= Math.exp(-2.6 * dt);
       scrollResetGuardUntil = now + 90;
@@ -526,7 +550,7 @@ export function setupOverscrollBounce(): { reset: () => void } {
       && Math.abs(offset) < 0.5
       && !isReducedMotion()
     ) {
-      const maxMainScroll = Math.max(0, mainEl.scrollHeight - mainEl.clientHeight);
+      const maxMainScroll = getEffectiveMaxMainScroll(mainEl);
       const recentTouchFling = now - lastTouchEndAt < 380;
       // finger dragging down (touchVelY > 0) scrolls up (dir < 0); dragging up (touchVelY < 0) scrolls down (dir > 0)
       const matchingTouchFling = recentTouchFling
@@ -557,9 +581,15 @@ export function setupOverscrollBounce(): { reset: () => void } {
     const stepDy = pendingTouchDy;
     pendingTouchDy = 0;
     if (!stepDy || mainEl.classList.contains('is-page-sliding')) return;
+    if (document.body.classList.contains('is-select-carried') || document.querySelector('.custom-select.open, .header-overflow-menu.is-open')) {
+      activeTouchId = null;
+      pendingTouchDy = 0;
+      clearWarmedWillChange();
+      return;
+    }
 
     const now = performance.now();
-    const maxMainScroll = Math.max(0, mainEl.scrollHeight - mainEl.clientHeight);
+    const maxMainScroll = getEffectiveMaxMainScroll(mainEl);
 
     if (
       !willChangeWarmed
@@ -659,6 +689,8 @@ export function setupOverscrollBounce(): { reset: () => void } {
     touchChildScroller = findScrollableChild(event.target, mainEl);
     stopSpring();
     stopManualMomentum();
+    const maxMainScroll = getEffectiveMaxMainScroll(mainEl);
+    const edgeNear = mainEl.scrollTop <= 2 || maxMainScroll - mainEl.scrollTop <= 2;
     if (Math.abs(offset) > 0.05) {
       // Catch mid-bounce release smoothly without resetting pull to 0.
       pull = Math.max(-420, Math.min(420, inverseRubberBand(offset, MAX_TOUCH_OFFSET)));
@@ -669,6 +701,10 @@ export function setupOverscrollBounce(): { reset: () => void } {
       }
     } else {
       pull = 0;
+      if (edgeNear && !isReducedMotion()) {
+        willChangeWarmed = true;
+        for (const el of cachedBounceTargets) el.style.willChange = 'transform';
+      }
     }
   }, { passive: true });
 
@@ -684,6 +720,17 @@ export function setupOverscrollBounce(): { reset: () => void } {
     if (!touch) return;
     if (mainEl.classList.contains('is-page-sliding')) {
       reset();
+      return;
+    }
+    if (document.body.classList.contains('is-select-carried') || document.querySelector('.custom-select.open, .header-overflow-menu.is-open')) {
+      activeTouchId = null;
+      directionLocked = null;
+      pendingTouchDy = 0;
+      if (touchStepFrame !== null) {
+        cancelAnimationFrame(touchStepFrame);
+        touchStepFrame = null;
+      }
+      clearWarmedWillChange();
       return;
     }
 
@@ -796,7 +843,7 @@ export function setupOverscrollBounce(): { reset: () => void } {
       return;
     }
 
-    const maxMainScroll = Math.max(0, mainEl.scrollHeight - mainEl.clientHeight);
+    const maxMainScroll = getEffectiveMaxMainScroll(mainEl);
     if (Math.abs(offset) <= 0.2) {
       if (dy > 0 && mainEl.scrollTop > EDGE_EPS && dy > mainEl.scrollTop) {
         dy = dy - mainEl.scrollTop;

@@ -125,14 +125,36 @@
         <!-- Dashboard -->
         <section id="dashboard" class="page active">
           <aside id="onboarding-resume" class="glass-card onboarding-resume" hidden><span>首次设置尚未完成</span><button id="btn-onboarding-continue" class="btn btn-secondary btn-sm" type="button">继续设置</button></aside>
+          <aside id="update-available-banner" class="glass-card update-available-banner" hidden>
+            <div class="update-available-copy">
+              <strong id="update-available-title">发现可用更新</strong>
+              <p id="update-available-text"></p>
+            </div>
+            <div class="update-available-actions">
+              <button id="btn-update-banner-view" class="btn btn-primary btn-sm" type="button">查看更新</button>
+              <button id="btn-update-banner-dismiss" class="btn btn-secondary btn-sm" type="button">忽略</button>
+            </div>
+          </aside>
           <header class="page-header">
-            <h1>控制台</h1>
-            <button id="btn-open-billing" class="btn btn-secondary btn-sm" type="button">
-              <i data-lucide="receipt-text"></i> 计费中心
-            </button>
+            <h1 id="dashboard-page-title">控制台</h1>
+            <div class="dashboard-header-actions">
+              <button id="btn-open-billing" class="btn btn-secondary btn-sm" type="button">
+                <i data-lucide="receipt-text"></i> 计费中心
+              </button>
+              <button id="btn-dashboard-edit" class="btn btn-secondary page-circle-btn" type="button" aria-label="编辑控制台" title="编辑控制台">
+                <i data-lucide="pencil"></i>
+              </button>
+              <button id="btn-dashboard-reset" class="btn btn-secondary page-circle-btn" type="button" hidden aria-label="恢复默认布局" title="恢复默认布局">
+                <i data-lucide="rotate-ccw"></i>
+              </button>
+              <button id="btn-dashboard-edit-done" class="btn btn-primary page-circle-btn page-circle-btn-primary" type="button" hidden aria-label="完成编辑" title="完成编辑">
+                <i data-lucide="check"></i>
+              </button>
+            </div>
           </header>
 
-          <section id="router-dashboard" class="glass-card router-dashboard" hidden>
+          <div id="dashboard-grid" class="dashboard-grid">
+          <section id="router-dashboard" class="glass-card router-dashboard" data-dashboard-widget="router-dashboard" data-widget-span="wide" hidden>
             <div class="router-panel-header">
               <div><h3>路由器</h3><p id="router-discovery-message" role="status"></p></div>
               <div class="router-actions">
@@ -149,7 +171,7 @@
             </div>
           </section>
           <h3 id="dashboard-local-label" class="router-local-heading" hidden>当前设备</h3>
-          <div id="dashboard-override-options" class="glass-card dashboard-override-card" hidden>
+          <div id="dashboard-override-options" class="glass-card dashboard-override-card" data-dashboard-widget="override-options" data-widget-span="wide" hidden>
             <div class="dashboard-override-grid">
               <div class="form-group dashboard-override-field">
                 <label for="override-account">登录账号</label>
@@ -185,47 +207,49 @@
               <div><strong>IP:</strong> <span id="more-ip">--</span></div>
             </div>
           </div>
-          <div class="status-card glass-card">
-            <div class="status-header">
-              <div class="status-icon" id="network-icon"><i data-lucide="wifi"></i></div>
-              <div class="status-info">
-                <h3 id="network-status">正在检测网络...</h3>
-                <p id="network-detail">请稍候</p>
+          <div id="dashboard-status-bundle" class="dashboard-status-bundle" data-dashboard-widget="status-card" data-widget-span="wide">
+            <div class="status-card glass-card">
+              <div class="status-header">
+                <div class="status-icon" id="network-icon"><i data-lucide="wifi"></i></div>
+                <div class="status-info">
+                  <h3 id="network-status">正在检测网络...</h3>
+                  <p id="network-detail">请稍候</p>
+                </div>
+              </div>
+              <div class="status-action">
+                <button id="btn-login" class="btn btn-primary" disabled>
+                  <i data-lucide="log-in"></i> 立即登录
+                </button>
+                <button id="btn-switch-account" class="btn btn-secondary" type="button" hidden title="使用上方“登录账号”选择的目标账号">
+                  <i data-lucide="users"></i> 切换登录账号
+                </button>
+                <button id="btn-logout-current" class="btn btn-danger" type="button" hidden>
+                  <i data-lucide="power"></i> 注销当前登录
+                </button>
               </div>
             </div>
-            <div class="status-action">
-              <button id="btn-login" class="btn btn-primary" disabled>
-                <i data-lucide="log-in"></i> 立即登录
-              </button>
-              <button id="btn-switch-account" class="btn btn-secondary" type="button" hidden title="使用上方“登录账号”选择的目标账号">
-                <i data-lucide="users"></i> 切换登录账号
-              </button>
-              <button id="btn-logout-current" class="btn btn-danger" type="button" hidden>
-                <i data-lucide="power"></i> 注销当前登录
-              </button>
-            </div>
+
+            <section id="network-check-progress" class="network-check-progress" hidden aria-live="polite">
+              <div><span id="network-check-message">正在检测网络</span><span id="network-check-elapsed"></span></div>
+              <div class="network-check-track" aria-hidden="true"><span id="network-check-bar"></span></div>
+            </section>
+            <section id="login-progress-panel" class="glass-card login-progress-panel" hidden aria-live="polite">
+              <div class="diagnostic-panel-header">
+                <strong id="login-progress-message">准备登录</strong>
+                <button id="btn-cancel-login" class="btn btn-secondary btn-sm" type="button">取消登录</button>
+              </div>
+              <p id="login-progress-time">已用时 0.0 秒</p>
+              <div id="login-progress-phases" class="login-progress-phases"></div>
+            </section>
           </div>
 
-          <section id="network-check-progress" class="network-check-progress" hidden aria-live="polite">
-            <div><span id="network-check-message">正在检测网络</span><span id="network-check-elapsed"></span></div>
-            <div class="network-check-track" aria-hidden="true"><span id="network-check-bar"></span></div>
-          </section>
-          <section id="login-progress-panel" class="glass-card login-progress-panel" hidden aria-live="polite">
-            <div class="diagnostic-panel-header">
-              <strong id="login-progress-message">准备登录</strong>
-              <button id="btn-cancel-login" class="btn btn-secondary btn-sm" type="button">取消登录</button>
-            </div>
-            <p id="login-progress-time">已用时 0.0 秒</p>
-            <div id="login-progress-phases" class="login-progress-phases"></div>
-          </section>
-
-          <div class="dual-stack-status" aria-label="IPv4 与 IPv6 互联网状态" role="status">
+          <div class="dual-stack-status" data-dashboard-widget="dual-stack" data-widget-span="wide" aria-label="IPv4 与 IPv6 互联网状态" role="status">
             <span id="ipv4-health" class="family-status"><span class="family-marker">…</span> IPv4 <strong>检测中</strong></span>
             <span id="ipv6-health" class="family-status"><span class="family-marker">…</span> IPv6 <strong>检测中</strong></span>
           </div>
 
           <!-- Network Data Update Status Bar -->
-          <div class="glass-card dashboard-update-bar">
+          <div class="glass-card dashboard-update-bar" data-dashboard-widget="update-bar" data-widget-span="wide">
             <div class="dashboard-update-meta">
               <span class="dashboard-update-item">
                 <i data-lucide="clock"></i>
@@ -241,31 +265,67 @@
             </button>
           </div>
 
-          <div class="info-grid">
-            <div class="info-card glass-card">
-              <i data-lucide="user"></i>
-              <div class="info-content">
-                <h4 id="info-account-label">当前登录账号</h4>
-                <p id="info-account">未登录</p>
-              </div>
+          <div class="info-card glass-card dashboard-compact-card" data-dashboard-widget="info-account" data-widget-span="compact">
+            <i data-lucide="user"></i>
+            <div class="info-content">
+              <h4 id="info-account-label">当前登录账号</h4>
+              <p id="info-account">未登录</p>
             </div>
-            <div class="info-card glass-card">
-              <i data-lucide="activity"></i>
-              <div class="info-content">
-                <h4>账户余额</h4>
-                <p id="info-balance">--</p>
-              </div>
+          </div>
+          <div class="info-card glass-card dashboard-compact-card" data-dashboard-widget="info-balance" data-widget-span="compact">
+            <i data-lucide="activity"></i>
+            <div class="info-content">
+              <h4>账户余额</h4>
+              <p id="info-balance">--</p>
             </div>
-            <div class="info-card glass-card">
-              <i data-lucide="bar-chart-2"></i>
-              <div class="info-content">
-                <h4>套餐剩余流量</h4>
-                <p id="info-flow">--</p>
+          </div>
+          <div id="dashboard-flow-card" class="info-card glass-card dashboard-compact-card is-flow-toggleable" data-dashboard-widget="info-flow" data-widget-span="compact" role="button" tabindex="0" aria-label="切换套内剩余与总剩余流量">
+            <i data-lucide="bar-chart-2"></i>
+            <div class="info-content">
+              <h4 id="info-flow-label">套内剩余流量</h4>
+              <p id="info-flow">--</p>
+              <span id="info-flow-sub" class="info-card-sub">点击切换总剩余</span>
+            </div>
+          </div>
+          <div id="dashboard-traffic-gauge-card" class="info-card glass-card dashboard-compact-card traffic-gauge-card" data-dashboard-widget="traffic-gauge" data-widget-span="compact">
+            <div class="traffic-gauge-header">
+              <h4>总流量</h4>
+              <span id="traffic-gauge-package-badge" class="traffic-gauge-package" hidden></span>
+            </div>
+            <div class="traffic-gauge-body">
+              <div class="traffic-gauge-ring-wrap">
+                <svg class="traffic-gauge-svg" viewBox="0 0 100 100" aria-hidden="true">
+                  <circle class="traffic-gauge-track-outer" cx="50" cy="50" r="41" fill="none" stroke-width="6.5" />
+                  <circle id="traffic-gauge-outer-arc" class="traffic-gauge-arc-outer" cx="50" cy="50" r="41" fill="none" stroke-width="6.5" stroke-linecap="round" transform="rotate(-90 50 50)" stroke-dasharray="257.61" stroke-dashoffset="257.61" />
+                  <circle class="traffic-gauge-track-inner" cx="50" cy="50" r="30.5" fill="none" stroke-width="6.5" />
+                  <circle id="traffic-gauge-inner-arc" class="traffic-gauge-arc-inner" cx="50" cy="50" r="30.5" fill="none" stroke-width="6.5" stroke-linecap="round" transform="rotate(-90 50 50)" stroke-dasharray="191.64" stroke-dashoffset="191.64" />
+                </svg>
+                <div class="traffic-gauge-center">
+                  <strong id="traffic-gauge-center-value">--</strong>
+                  <span id="traffic-gauge-center-label">本期已用</span>
+                </div>
+              </div>
+              <div class="traffic-gauge-legend">
+                <span class="traffic-gauge-legend-item is-inner">
+                  <i class="traffic-gauge-dot" aria-hidden="true"></i>
+                  <span id="traffic-gauge-plan-meta">套内 --</span>
+                </span>
+                <span class="traffic-gauge-legend-item is-outer">
+                  <i class="traffic-gauge-dot" aria-hidden="true"></i>
+                  <span id="traffic-gauge-balance-meta">余额 --</span>
+                </span>
               </div>
             </div>
           </div>
-        <section id="device-usage-panel" class="glass-card device-usage-panel" aria-live="polite"></section>
-          <section id="router-device-usage-panel" class="glass-card device-usage-panel" hidden aria-live="polite"></section>
+
+          <section id="device-usage-panel" class="glass-card device-usage-panel" data-dashboard-widget="device-usage" data-widget-span="wide" aria-live="polite"></section>
+          <section id="router-device-usage-panel" class="glass-card device-usage-panel" data-dashboard-widget="router-device-usage" data-widget-span="wide" hidden aria-live="polite"></section>
+          </div>
+
+          <section id="dashboard-addable-tray" class="dashboard-addable-tray" hidden aria-label="可添加的控制台模块">
+            <h3 class="dashboard-addable-title">可添加</h3>
+            <div id="dashboard-addable-list" class="dashboard-addable-list"></div>
+          </section>
         </section>
 
         <!-- Billing center (opened from the dashboard to keep mobile navigation compact) -->
@@ -1323,7 +1383,7 @@
                     </div>
                     <button class="btn btn-secondary btn-sm" id="btn-tray-preferences" type="button">自定义</button>
                   </div>
-                  <div class="setting-item macos-only" style="display: none;">
+                  <div class="setting-item macos-only" hidden>
                     <div class="setting-info">
                       <h4>在程序坞显示图标</h4>
                       <p hidden></p>
@@ -1371,19 +1431,21 @@
                       <span class="slider round"></span>
                     </label>
                   </div>
-                  <div class="setting-item">
+                  <div class="setting-item" data-setting-input-unit="秒">
                     <div class="setting-info">
                       <h4>前台检测间隔（秒）</h4>
                       <p hidden></p>
                     </div>
-                    <input type="number" id="setting-check-interval" class="input-inline" min="5" value="15">
+                    <input type="number" id="setting-check-interval" class="input-inline" min="5" value="15" hidden aria-hidden="true">
+                    <span class="setting-value-display" aria-hidden="true"><span class="setting-value-text">15 秒</span><i data-lucide="chevron-right"></i></span>
                   </div>
-                  <div class="setting-item">
+                  <div class="setting-item" data-setting-input-unit="秒">
                     <div class="setting-info">
                       <h4>后台检测间隔（秒）</h4>
                       <p hidden></p>
                     </div>
-                    <input type="number" id="setting-check-interval-bg" class="input-inline" min="5" value="60">
+                    <input type="number" id="setting-check-interval-bg" class="input-inline" min="5" value="60" hidden aria-hidden="true">
+                    <span class="setting-value-display" aria-hidden="true"><span class="setting-value-text">60 秒</span><i data-lucide="chevron-right"></i></span>
                   </div>
                   <div class="setting-item">
                     <div class="setting-info"><h4>自适应网络检测</h4><p>按网络与电量状态动态调整频率</p></div>
@@ -1571,13 +1633,15 @@
                       <span class="slider round"></span>
                     </label>
                   </div>
-                  <div class="setting-item">
+                  <div class="setting-item" data-setting-input-unit="元">
                     <div class="setting-info"><h4>余额提醒线（元）</h4><p hidden></p></div>
-                    <input type="number" id="setting-balance-threshold" class="input-inline" min="0" step="1" value="10">
+                    <input type="number" id="setting-balance-threshold" class="input-inline" min="0" step="1" value="10" hidden aria-hidden="true">
+                    <span class="setting-value-display" aria-hidden="true"><span class="setting-value-text">10 元</span><i data-lucide="chevron-right"></i></span>
                   </div>
-                  <div class="setting-item">
+                  <div class="setting-item" data-setting-input-unit="GB">
                     <div class="setting-info"><h4>流量提醒线（GB）</h4><p hidden></p></div>
-                    <input type="number" id="setting-flow-threshold" class="input-inline" min="0" step="1" value="5">
+                    <input type="number" id="setting-flow-threshold" class="input-inline" min="0" step="1" value="5" hidden aria-hidden="true">
+                    <span class="setting-value-display" aria-hidden="true"><span class="setting-value-text">5 GB</span><i data-lucide="chevron-right"></i></span>
                   </div>
                 </div>
               </div>
@@ -1588,11 +1652,25 @@
                   <div class="setting-item"><div class="setting-info"><h4>优先使用余量充足账号</h4></div><label class="switch"><input id="setting-prefer-flow" type="checkbox"><span class="slider round"></span></label></div>
                   <div class="setting-item"><div class="setting-info"><h4>设备流量统计</h4></div><label class="switch"><input id="setting-traffic-monitor" type="checkbox"><span class="slider round"></span></label></div>
                   <div class="setting-item"><div class="setting-info"><h4>流量统计范围</h4></div><div class="traffic-scope"><label><input type="radio" name="setting-traffic-scope" value="local" checked>仅本机设备</label><label><input type="radio" name="setting-traffic-scope" value="all">全部在线设备</label></div></div>
-                  <div class="traffic-retention-controls">
-                    <label>分钟明细保留（小时）<input type="number" min="1" max="8760" step="1" data-usage-retention="minuteHours" aria-label="分钟明细保留（小时）"></label>
-                    <label>小时汇总保留（天）<input type="number" min="1" max="3660" step="1" data-usage-retention="hourDays" aria-label="小时汇总保留（天）"></label>
-                    <label>每日汇总保留（天）<input type="number" min="1" max="36600" step="1" data-usage-retention="dayDays" aria-label="每日汇总保留（天）"></label>
-                    <label>统计存储上限（MB）<input type="number" min="1" max="128" step="1" data-usage-retention="storageMb" aria-label="统计存储上限（MB）"></label>
+                  <div class="setting-item" data-setting-input-unit="小时">
+                    <div class="setting-info"><h4>分钟明细保留（小时）</h4><p hidden></p></div>
+                    <input type="number" min="1" max="8760" step="1" data-usage-retention="minuteHours" aria-label="分钟明细保留（小时）" hidden aria-hidden="true">
+                    <span class="setting-value-display" aria-hidden="true"><span class="setting-value-text">—</span><i data-lucide="chevron-right"></i></span>
+                  </div>
+                  <div class="setting-item" data-setting-input-unit="天">
+                    <div class="setting-info"><h4>小时汇总保留（天）</h4><p hidden></p></div>
+                    <input type="number" min="1" max="3660" step="1" data-usage-retention="hourDays" aria-label="小时汇总保留（天）" hidden aria-hidden="true">
+                    <span class="setting-value-display" aria-hidden="true"><span class="setting-value-text">—</span><i data-lucide="chevron-right"></i></span>
+                  </div>
+                  <div class="setting-item" data-setting-input-unit="天">
+                    <div class="setting-info"><h4>每日汇总保留（天）</h4><p hidden></p></div>
+                    <input type="number" min="1" max="36600" step="1" data-usage-retention="dayDays" aria-label="每日汇总保留（天）" hidden aria-hidden="true">
+                    <span class="setting-value-display" aria-hidden="true"><span class="setting-value-text">—</span><i data-lucide="chevron-right"></i></span>
+                  </div>
+                  <div class="setting-item" data-setting-input-unit="MB">
+                    <div class="setting-info"><h4>统计存储上限（MB）</h4><p hidden></p></div>
+                    <input type="number" min="1" max="128" step="1" data-usage-retention="storageMb" aria-label="统计存储上限（MB）" hidden aria-hidden="true">
+                    <span class="setting-value-display" aria-hidden="true"><span class="setting-value-text">—</span><i data-lucide="chevron-right"></i></span>
                   </div>
                 </div>
                 <p id="usage-storage-estimate" class="traffic-note"></p>
@@ -1647,22 +1725,6 @@
                   </div>
                   <div class="setting-item">
                     <div class="setting-info">
-                      <h4>更新通道</h4>
-                      <p hidden></p>
-                    </div>
-                    <div class="custom-select" id="setting-update-channel">
-                      <div class="custom-select-trigger">
-                        <span>正式版 (Release)</span>
-                        <i data-lucide="chevron-down"></i>
-                      </div>
-                      <div class="custom-select-options">
-                        <div class="custom-option selected" data-value="release">正式版 (Release)</div>
-                        <div class="custom-option" data-value="prerelease">预览版 (Pre-release)</div>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="setting-item">
-                    <div class="setting-info">
                       <h4>日志详细等级</h4>
                       <p hidden></p>
                     </div>
@@ -1705,6 +1767,14 @@
                   <div><span>数据原则</span><strong>凭据仅加密存本机</strong></div>
                   <div><span>项目性质</span><strong>开源第三方工具</strong></div>
                 </div>
+                <div id="about-update-notice" class="about-update-notice" hidden>
+                  <span id="about-update-notice-text"></span>
+                  <button class="btn btn-primary btn-sm" id="btn-about-open-update" type="button">查看更新</button>
+                </div>
+                <div class="update-check-progress-row" id="update-check-progress-row" hidden role="status" aria-live="polite">
+                  <span id="update-check-status-text">正在连接 GitHub 查询更新…</span>
+                  <button class="btn btn-secondary btn-sm" id="btn-cancel-update-check" type="button">立即取消</button>
+                </div>
                 <div class="settings-about-actions">
                   <button class="btn btn-primary btn-sm" id="btn-check-update" type="button"><i data-lucide="refresh-cw"></i><span>检查更新</span></button>
                   <button class="btn btn-secondary btn-sm" id="btn-redownload-package" type="button"><i data-lucide="download"></i><span>重新下载完整包</span><i class="settings-about-chevron" data-lucide="chevron-right" aria-hidden="true"></i></button>
@@ -1712,6 +1782,54 @@
                   <button class="btn btn-secondary btn-sm" id="btn-open-project-license" type="button"><i data-lucide="file-text"></i><span>开源许可</span><i class="settings-about-chevron" data-lucide="chevron-right" aria-hidden="true"></i></button>
                 </div>
                 <p class="settings-about-note">仅连接校园网、计费系统、GitHub 更新及本地路由器；敏感字段不写入日志。</p>
+              </div>
+              <div id="settings-updates-group" class="settings-group">
+                <h3>更新</h3>
+                <div class="settings-card glass-card">
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>自动检查更新</h4>
+                      <p hidden></p>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="setting-auto-check-updates" checked>
+                      <span class="slider round"></span>
+                    </label>
+                  </div>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>检查频率</h4>
+                      <p hidden></p>
+                    </div>
+                    <div class="custom-select" id="setting-update-check-interval">
+                      <div class="custom-select-trigger">
+                        <span>每天一次</span>
+                        <i data-lucide="chevron-down"></i>
+                      </div>
+                      <div class="custom-select-options">
+                        <div class="custom-option" data-value="startup">每次启动</div>
+                        <div class="custom-option selected" data-value="daily">每天一次</div>
+                        <div class="custom-option" data-value="weekly">每周一次</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="setting-item">
+                    <div class="setting-info">
+                      <h4>更新通道</h4>
+                      <p hidden></p>
+                    </div>
+                    <div class="custom-select" id="setting-update-channel">
+                      <div class="custom-select-trigger">
+                        <span>正式版 (Release)</span>
+                        <i data-lucide="chevron-down"></i>
+                      </div>
+                      <div class="custom-select-options">
+                        <div class="custom-option selected" data-value="release">正式版 (Release)</div>
+                        <div class="custom-option" data-value="prerelease">预览版 (Pre-release)</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </section>
           </div>
@@ -1724,15 +1842,17 @@
       <div class="modal-content glass-card">
         <h3>添加新账号</h3>
         <form id="add-account-form">
-          <div class="form-group">
-            <label for="acc-username">用户名 (学号/工号)</label>
-            <input type="text" id="acc-username" required placeholder="请输入用户名">
-          </div>
-          <div class="form-group">
-            <label for="acc-password">密码</label>
-            <div class="password-input-wrap">
-              <input type="password" id="acc-password" data-sensitive-password required placeholder="请输入密码">
-              <button type="button" class="btn-icon toggle-password hide-password" data-target="acc-password" aria-label="显示密码" aria-pressed="false" title="显示密码"><i data-lucide="eye"></i></button>
+          <div class="modal-scroll-body">
+            <div class="form-group">
+              <label for="acc-username">用户名 (学号/工号)</label>
+              <input type="text" id="acc-username" required placeholder="请输入用户名">
+            </div>
+            <div class="form-group">
+              <label for="acc-password">密码</label>
+              <div class="password-input-wrap">
+                <input type="password" id="acc-password" data-sensitive-password required placeholder="请输入密码">
+                <button type="button" class="btn-icon toggle-password hide-password" data-target="acc-password" aria-label="显示密码" aria-pressed="false" title="显示密码"><i data-lucide="eye"></i></button>
+              </div>
             </div>
           </div>
           <div class="modal-actions">
@@ -1748,16 +1868,18 @@
       <div class="modal-content glass-card">
         <h3>修改账号</h3>
         <form id="edit-account-form">
-          <input type="hidden" id="edit-acc-index">
-          <div class="form-group">
-            <label for="edit-acc-username">用户名 (学号/工号)</label>
-            <input type="text" id="edit-acc-username" required>
-          </div>
-          <div class="form-group">
-            <label for="edit-acc-password">密码</label>
-            <div class="password-input-wrap">
-              <input type="password" id="edit-acc-password" data-sensitive-password required>
-              <button type="button" class="btn-icon toggle-password hide-password" data-target="edit-acc-password" aria-label="显示密码" aria-pressed="false" title="显示密码"><i data-lucide="eye"></i></button>
+          <div class="modal-scroll-body">
+            <input type="hidden" id="edit-acc-index">
+            <div class="form-group">
+              <label for="edit-acc-username">用户名 (学号/工号)</label>
+              <input type="text" id="edit-acc-username" required>
+            </div>
+            <div class="form-group">
+              <label for="edit-acc-password">密码</label>
+              <div class="password-input-wrap">
+                <input type="password" id="edit-acc-password" data-sensitive-password required>
+                <button type="button" class="btn-icon toggle-password hide-password" data-target="edit-acc-password" aria-label="显示密码" aria-pressed="false" title="显示密码"><i data-lucide="eye"></i></button>
+              </div>
             </div>
           </div>
           <div class="modal-actions">
@@ -1768,11 +1890,33 @@
       </div>
     </div>
 
+    <!-- Settings Numeric Input Modal / Bottom Sheet -->
+    <div id="setting-input-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="setting-input-modal-title">
+      <div class="modal-content glass-card">
+        <h3 id="setting-input-modal-title">修改设置</h3>
+        <form id="setting-input-form">
+          <div class="modal-scroll-body">
+            <div class="form-group">
+              <label id="setting-input-modal-label" for="setting-input-modal-field">数值</label>
+              <input id="setting-input-modal-field" type="number" inputmode="numeric" required>
+            </div>
+            <p id="setting-input-modal-hint" class="setting-input-modal-hint" hidden></p>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" id="btn-setting-input-cancel">取消</button>
+            <button type="submit" class="btn btn-primary" id="btn-setting-input-save">保存</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- Delete Confirmation Modal -->
     <div id="delete-modal" class="modal-overlay hidden">
       <div class="modal-content glass-card">
         <h3>确认删除</h3>
-        <p id="delete-modal-text" class="modal-lead">确定要删除该账号吗？</p>
+        <div class="modal-scroll-body">
+          <p id="delete-modal-text" class="modal-lead">确定要删除该账号吗？</p>
+        </div>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" id="btn-cancel-delete">取消</button>
           <button type="button" class="btn btn-danger btn-danger-solid" id="btn-confirm-delete">删除</button>
@@ -1784,11 +1928,13 @@
     <div id="security-modal" class="modal-overlay hidden">
       <div class="modal-content glass-card modal-danger-surface">
         <h3 class="modal-danger-heading"><i data-lucide="shield-alert"></i> 安全警告</h3>
-        <p class="modal-lead">检测到当前网络环境存在风险，疑似伪造的校园网。</p>
-        <div class="security-info-box">
-          <div>SSID: <span id="sec-ssid"></span></div>
-          <div>BSSID: <span id="sec-bssid"></span></div>
-          <div>IP: <span id="sec-ip"></span></div>
+        <div class="modal-scroll-body">
+          <p class="modal-lead">检测到当前网络环境存在风险，疑似伪造的校园网。</p>
+          <div class="security-info-box">
+            <div>SSID: <span id="sec-ssid"></span></div>
+            <div>BSSID: <span id="sec-bssid"></span></div>
+            <div>IP: <span id="sec-ip"></span></div>
+          </div>
         </div>
         <div class="modal-actions security-actions">
           <button type="button" class="btn btn-primary" id="btn-sec-cancel">取消登录</button>
@@ -1802,8 +1948,10 @@
     <div id="switch-account-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="switch-account-modal-title">
       <div class="modal-content glass-card switch-account-modal-content">
         <h3 id="switch-account-modal-title">选择要切换到的账号</h3>
-        <p>请选择已启用且已保存密码的账号。此入口不依赖“更多控制台选项”。</p>
-        <div id="switch-account-options" class="switch-account-options"></div>
+        <div class="modal-scroll-body">
+          <p>请选择已启用且已保存密码的账号。此入口不依赖“更多控制台选项”。</p>
+          <div id="switch-account-options" class="switch-account-options"></div>
+        </div>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" id="btn-switch-account-cancel">取消</button>
         </div>
@@ -1816,13 +1964,15 @@
         <p>使用路由器的管理账号连接。</p>
         <details id="router-connection-settings" open><summary><span>连接设置</span><i class="disclosure-chevron" data-lucide="chevron-down" aria-hidden="true"></i></summary>
           <form id="router-connect-form" class="router-connect-form">
-            <label>路由器地址<input id="router-address" type="url" autocomplete="url" placeholder="https://192.168.1.1" required></label>
-            <div class="router-controls-row"><label>管理账号<input id="router-username" autocomplete="username" required></label><label>管理密码<input id="router-password" type="password" autocomplete="off" required></label></div>
-            <label class="router-setting-switch"><input id="router-remember-password" type="checkbox">记住路由密码</label><p class="router-http-note">仅在记住的网络中自动重连。</p>
-            <label class="router-setting-switch"><input id="router-allow-http" type="checkbox">允许局域网 HTTP</label>
-            <p class="router-http-note">HTTP 仅用于可信局域网，密码将明文传输。</p>
-            <details class="router-certificate-details"><summary><span>路由器证书（可选）</span><i class="disclosure-chevron" data-lucide="chevron-down" aria-hidden="true"></i></summary><p>首次连接可确认指纹，也可粘贴 PEM 证书。</p><textarea id="router-certificate" rows="4" spellcheck="false" aria-label="路由器 PEM 证书"></textarea></details>
-            <p id="router-connect-message" role="status" aria-live="polite"></p>
+            <div class="modal-scroll-body">
+              <label>路由器地址<input id="router-address" type="url" autocomplete="url" placeholder="https://192.168.1.1" required></label>
+              <div class="router-controls-row"><label>管理账号<input id="router-username" autocomplete="username" required></label><label>管理密码<input id="router-password" type="password" autocomplete="off" required></label></div>
+              <label class="router-setting-switch"><input id="router-remember-password" type="checkbox">记住路由密码</label><p class="router-http-note">仅在记住的网络中自动重连。</p>
+              <label class="router-setting-switch"><input id="router-allow-http" type="checkbox">允许局域网 HTTP</label>
+              <p class="router-http-note">HTTP 仅用于可信局域网，密码将明文传输。</p>
+              <details class="router-certificate-details"><summary><span>路由器证书（可选）</span><i class="disclosure-chevron" data-lucide="chevron-down" aria-hidden="true"></i></summary><p>首次连接可确认指纹，也可粘贴 PEM 证书。</p><textarea id="router-certificate" rows="4" spellcheck="false" aria-label="路由器 PEM 证书"></textarea></details>
+              <p id="router-connect-message" role="status" aria-live="polite"></p>
+            </div>
             <div class="modal-actions"><button id="btn-router-connect-cancel" class="btn btn-secondary" type="button">取消</button><button id="btn-router-connect" class="btn btn-primary" type="submit">连接</button></div>
           </form>
         </details>
@@ -1833,54 +1983,56 @@
       <div class="modal-content glass-card network-profile-modal-content">
         <h3 id="network-profile-modal-title">添加网络档案</h3>
         <form id="network-profile-form">
-          <input type="hidden" id="network-profile-index" value="-1">
-          <div class="form-group">
-            <label for="network-profile-name">档案名称</label>
-            <input id="network-profile-name" type="text" required maxlength="40" placeholder="例如：教学区无线">
-          </div>
-          <div class="profile-form-grid">
+          <div class="modal-scroll-body">
+            <input type="hidden" id="network-profile-index" value="-1">
             <div class="form-group">
-              <label for="network-profile-ssid">SSID（有线留空）</label>
-              <input id="network-profile-ssid" maxlength="64" placeholder="bjut_wifi">
+              <label for="network-profile-name">档案名称</label>
+              <input id="network-profile-name" type="text" required maxlength="40" placeholder="例如：教学区无线">
             </div>
-            <div class="form-group">
-              <label for="network-profile-bssid">BSSID（可选）</label>
-              <input id="network-profile-bssid" maxlength="32" placeholder="留空匹配全部接入点">
-            </div>
-            <div class="form-group">
-              <label for="network-profile-protocol">登录协议</label>
-              <div class="custom-select form-select" id="network-profile-protocol" aria-label="登录协议">
-                <div class="custom-select-trigger" tabindex="0"><span>自动检测</span><i data-lucide="chevron-down"></i></div>
-                <div class="custom-select-options">
-                  <div class="custom-option selected" data-value="auto">自动检测</div>
-                  <div class="custom-option" data-value="bjut-wifi">bjut_wifi（仅 Wi-Fi）</div>
-                  <div class="custom-option" data-value="bjut-sushe">bjut-sushe（Wi-Fi / 有线）</div>
-                  <div class="custom-option" data-value="wired">lgn 有线</div>
+            <div class="profile-form-grid">
+              <div class="form-group">
+                <label for="network-profile-ssid">SSID（有线留空）</label>
+                <input id="network-profile-ssid" maxlength="64" placeholder="bjut_wifi">
+              </div>
+              <div class="form-group">
+                <label for="network-profile-bssid">BSSID（可选）</label>
+                <input id="network-profile-bssid" maxlength="32" placeholder="留空匹配全部接入点">
+              </div>
+              <div class="form-group">
+                <label for="network-profile-protocol">登录协议</label>
+                <div class="custom-select form-select" id="network-profile-protocol" aria-label="登录协议">
+                  <div class="custom-select-trigger" tabindex="0"><span>自动检测</span><i data-lucide="chevron-down"></i></div>
+                  <div class="custom-select-options">
+                    <div class="custom-option selected" data-value="auto">自动检测</div>
+                    <div class="custom-option" data-value="bjut-wifi">bjut_wifi（仅 Wi-Fi）</div>
+                    <div class="custom-option" data-value="bjut-sushe">bjut-sushe（Wi-Fi / 有线）</div>
+                    <div class="custom-option" data-value="wired">lgn 有线</div>
+                  </div>
                 </div>
               </div>
-            </div>
-            <div class="form-group">
-              <label for="network-profile-account">首选账号</label>
-              <div class="custom-select form-select" id="network-profile-account" aria-label="首选账号">
-                <div class="custom-select-trigger" tabindex="0"><span>沿用全局顺序</span><i data-lucide="chevron-down"></i></div>
-                <div class="custom-select-options"><div class="custom-option selected" data-value="">沿用全局顺序</div></div>
+              <div class="form-group">
+                <label for="network-profile-account">首选账号</label>
+                <div class="custom-select form-select" id="network-profile-account" aria-label="首选账号">
+                  <div class="custom-select-trigger" tabindex="0"><span>沿用全局顺序</span><i data-lucide="chevron-down"></i></div>
+                  <div class="custom-select-options"><div class="custom-option selected" data-value="">沿用全局顺序</div></div>
+                </div>
+              </div>
+              <div class="form-group">
+                <label for="network-profile-interval">前台间隔（秒）</label>
+                <input id="network-profile-interval" type="number" min="5" placeholder="沿用全局">
+              </div>
+              <div class="form-group">
+                <label for="network-profile-interval-bg">后台间隔（秒）</label>
+                <input id="network-profile-interval-bg" type="number" min="5" placeholder="沿用全局">
               </div>
             </div>
-            <div class="form-group">
-              <label for="network-profile-interval">前台间隔（秒）</label>
-              <input id="network-profile-interval" type="number" min="5" placeholder="沿用全局">
-            </div>
-            <div class="form-group">
-              <label for="network-profile-interval-bg">后台间隔（秒）</label>
-              <input id="network-profile-interval-bg" type="number" min="5" placeholder="沿用全局">
-            </div>
+            <fieldset class="profile-auto-login-types">
+              <legend>按认证类型启用自动登录</legend>
+              <label class="profile-checkbox"><input id="network-profile-auto-type1" type="checkbox" checked> bjut-sushe</label>
+              <label class="profile-checkbox"><input id="network-profile-auto-type2" type="checkbox" checked> bjut_wifi</label>
+              <label class="profile-checkbox"><input id="network-profile-auto-type3" type="checkbox" checked> lgn 有线</label>
+            </fieldset>
           </div>
-          <fieldset class="profile-auto-login-types">
-            <legend>按认证类型启用自动登录</legend>
-            <label class="profile-checkbox"><input id="network-profile-auto-type1" type="checkbox" checked> bjut-sushe</label>
-            <label class="profile-checkbox"><input id="network-profile-auto-type2" type="checkbox" checked> bjut_wifi</label>
-            <label class="profile-checkbox"><input id="network-profile-auto-type3" type="checkbox" checked> lgn 有线</label>
-          </fieldset>
           <div class="modal-actions">
             <button type="button" class="btn btn-secondary" id="btn-cancel-network-profile">取消</button>
             <button type="submit" class="btn btn-primary">保存档案</button>
@@ -1892,7 +2044,7 @@
     <div id="tos-modal" class="modal-overlay hidden">
       <div class="modal-content glass-card tos-modal-content">
         <h3 class="tos-modal-heading"><i data-lucide="shield-check"></i> 用户协议与隐私政策</h3>
-        <div class="tos-modal-body">
+        <div class="tos-modal-body modal-scroll-body">
           <p class="tos-intro">欢迎使用 BJUT Auto Login（北京工业大学校园网自动登录助手）。使用前请仔细阅读以下权限说明与条款：</p>
           <section class="tos-section">
             <h4 class="tos-section-title"><span class="tos-step-num">1</span>权限申请与数据使用</h4>
@@ -1926,7 +2078,9 @@
     <div id="alert-modal" class="modal-overlay hidden">
       <div class="modal-content glass-card">
         <h3 id="alert-modal-title">提示</h3>
-        <p id="alert-modal-text" class="modal-lead modal-pre"></p>
+        <div class="modal-scroll-body">
+          <p id="alert-modal-text" class="modal-lead modal-pre"></p>
+        </div>
         <div class="modal-actions">
           <button type="button" class="btn btn-primary" id="btn-alert-ok">确定</button>
         </div>
@@ -1937,7 +2091,9 @@
     <div id="confirm-modal" class="modal-overlay hidden">
       <div class="modal-content glass-card">
         <h3 id="confirm-modal-title">确认</h3>
-        <p id="confirm-modal-text" class="modal-lead modal-pre modal-wrap"></p>
+        <div class="modal-scroll-body">
+          <p id="confirm-modal-text" class="modal-lead modal-pre modal-wrap"></p>
+        </div>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" id="btn-confirm-cancel">取消</button>
           <button type="button" class="btn btn-primary" id="btn-confirm-ok">确定</button>
@@ -1960,26 +2116,28 @@
             <i data-lucide="x"></i>
           </button>
         </div>
-        <div class="alipay-payment-modal-body">
-          <div class="alipay-payment-qr-column">
-            <div id="alipay-payment-qr-shell" class="alipay-payment-qr-shell">
-              <canvas id="alipay-payment-qr" role="img" aria-label="支付宝支付二维码"></canvas>
-              <div id="alipay-payment-qr-fallback" class="alipay-payment-qr-fallback" hidden>
-                <i data-lucide="alert-circle"></i>
-                <span>二维码生成失败，请打开或复制支付链接</span>
+        <div class="modal-scroll-body">
+          <div class="alipay-payment-modal-body">
+            <div class="alipay-payment-qr-column">
+              <div id="alipay-payment-qr-shell" class="alipay-payment-qr-shell">
+                <canvas id="alipay-payment-qr" role="img" aria-label="支付宝支付二维码"></canvas>
+                <div id="alipay-payment-qr-fallback" class="alipay-payment-qr-fallback" hidden>
+                  <i data-lucide="alert-circle"></i>
+                  <span>二维码生成失败，请打开或复制支付链接</span>
+                </div>
               </div>
+              <strong>手机支付宝扫一扫</strong>
+              <small>二维码完全在本机生成</small>
             </div>
-            <strong>手机支付宝扫一扫</strong>
-            <small>二维码完全在本机生成</small>
+            <div class="alipay-payment-order-card">
+              <div><span>充值校园卡</span><strong id="alipay-payment-payer">--</strong></div>
+              <div><span>支付金额</span><strong id="alipay-payment-amount">--</strong></div>
+              <div><span>后续网费目标</span><strong id="alipay-payment-target">--</strong></div>
+              <p>支付链接包含本次订单的签名信息，请勿公开分享。App 仅在到账金额与本订单完全一致时自动转入网费。</p>
+            </div>
           </div>
-          <div class="alipay-payment-order-card">
-            <div><span>充值校园卡</span><strong id="alipay-payment-payer">--</strong></div>
-            <div><span>支付金额</span><strong id="alipay-payment-amount">--</strong></div>
-            <div><span>后续网费目标</span><strong id="alipay-payment-target">--</strong></div>
-            <p>支付链接包含本次订单的签名信息，请勿公开分享。App 仅在到账金额与本订单完全一致时自动转入网费。</p>
-          </div>
+          <p id="alipay-payment-modal-status" class="alipay-payment-modal-status" aria-live="polite">等待扫码或选择其他支付方式。</p>
         </div>
-        <p id="alipay-payment-modal-status" class="alipay-payment-modal-status" aria-live="polite">等待扫码或选择其他支付方式。</p>
         <div class="modal-actions alipay-payment-modal-actions">
           <button type="button" class="btn btn-secondary" id="btn-alipay-payment-close">稍后支付</button>
           <button type="button" class="btn btn-secondary" id="btn-alipay-payment-copy">
@@ -2010,26 +2168,28 @@
             <i data-lucide="x"></i>
           </button>
         </div>
-        <div class="alipay-payment-modal-body">
-          <div class="alipay-payment-qr-column">
-            <div id="wechat-payment-qr-shell" class="alipay-payment-qr-shell">
-              <canvas id="wechat-payment-qr" role="img" aria-label="微信支付接力二维码"></canvas>
-              <div id="wechat-payment-qr-fallback" class="alipay-payment-qr-fallback" hidden>
-                <i data-lucide="alert-circle"></i>
-                <span>二维码生成失败，请复制支付接力链接</span>
+        <div class="modal-scroll-body">
+          <div class="alipay-payment-modal-body">
+            <div class="alipay-payment-qr-column">
+              <div id="wechat-payment-qr-shell" class="alipay-payment-qr-shell">
+                <canvas id="wechat-payment-qr" role="img" aria-label="微信支付接力二维码"></canvas>
+                <div id="wechat-payment-qr-fallback" class="alipay-payment-qr-fallback" hidden>
+                  <i data-lucide="alert-circle"></i>
+                  <span>二维码生成失败，请复制支付接力链接</span>
+                </div>
               </div>
+              <strong>手机浏览器扫码后唤起微信</strong>
+              <small>接力页：bjutdown.work</small>
             </div>
-            <strong>手机浏览器扫码后唤起微信</strong>
-            <small>接力页：bjutdown.work</small>
+            <div class="alipay-payment-order-card">
+              <div><span>充值校园卡</span><strong id="wechat-payment-payer">--</strong></div>
+              <div><span>支付金额</span><strong id="wechat-payment-amount">--</strong></div>
+              <div><span>后续网费目标</span><strong id="wechat-payment-target">--</strong></div>
+              <p>接力链接包含本次订单的签名参数，请勿公开分享。付款结果以学校 orderRefreshPage 返回为准。</p>
+            </div>
           </div>
-          <div class="alipay-payment-order-card">
-            <div><span>充值校园卡</span><strong id="wechat-payment-payer">--</strong></div>
-            <div><span>支付金额</span><strong id="wechat-payment-amount">--</strong></div>
-            <div><span>后续网费目标</span><strong id="wechat-payment-target">--</strong></div>
-            <p>接力链接包含本次订单的签名参数，请勿公开分享。付款结果以学校 orderRefreshPage 返回为准。</p>
-          </div>
+          <p id="wechat-payment-modal-status" class="alipay-payment-modal-status" aria-live="polite">等待扫码或继续支付。</p>
         </div>
-        <p id="wechat-payment-modal-status" class="alipay-payment-modal-status" aria-live="polite">等待扫码或继续支付。</p>
         <div class="modal-actions alipay-payment-modal-actions">
           <button type="button" class="btn btn-secondary" id="btn-wechat-payment-close">稍后处理</button>
           <button type="button" class="btn btn-secondary" id="btn-wechat-payment-copy">
@@ -2049,12 +2209,14 @@
     <div id="password-prompt-modal" class="modal-overlay hidden">
       <div class="modal-content glass-card">
         <h3 id="password-prompt-title">配置密码</h3>
-        <p id="password-prompt-text" style="margin-bottom: 1rem; color: var(--text-muted); font-size: 0.95rem;"></p>
         <form id="password-prompt-form">
-          <div class="form-group">
-            <div class="password-input-wrap">
-              <input type="password" id="password-prompt-input" data-sensitive-password required autocomplete="new-password" placeholder="请输入密码">
-              <button type="button" class="btn-icon toggle-password hide-password" data-target="password-prompt-input" aria-label="显示密码" aria-pressed="false" title="显示密码"><i data-lucide="eye"></i></button>
+          <div class="modal-scroll-body">
+            <p id="password-prompt-text" style="margin-bottom: 1rem; color: var(--text-muted); font-size: 0.95rem;"></p>
+            <div class="form-group">
+              <div class="password-input-wrap">
+                <input type="password" id="password-prompt-input" data-sensitive-password required autocomplete="new-password" placeholder="请输入密码">
+                <button type="button" class="btn-icon toggle-password hide-password" data-target="password-prompt-input" aria-label="显示密码" aria-pressed="false" title="显示密码"><i data-lucide="eye"></i></button>
+              </div>
             </div>
           </div>
           <div class="modal-actions">
@@ -2071,16 +2233,18 @@
         <div class="update-modal-header">
           <h3 id="update-modal-title">发现新版本</h3>
         </div>
-        <div id="update-modal-meta" class="update-meta"></div>
-        <div class="update-notes-heading">更新说明</div>
-        <div id="update-release-notes" class="markdown-body"></div>
-        <div id="update-progress-wrap" class="update-progress-wrap hidden">
-          <div class="update-progress-track"><div id="update-progress-bar" class="update-progress-bar"></div></div>
-          <div id="update-progress-text" class="update-progress-text">准备下载…</div>
-          <div id="update-download-controls" class="update-download-controls" hidden>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-update-pause"><i data-lucide="pause"></i><span>暂停</span></button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-update-background"><i data-lucide="minimize-2"></i><span>后台下载</span></button>
-            <button type="button" class="btn btn-danger btn-sm" id="btn-update-stop"><i data-lucide="square"></i><span>停止</span></button>
+        <div class="modal-scroll-body">
+          <div id="update-modal-meta" class="update-meta"></div>
+          <div class="update-notes-heading">更新说明</div>
+          <div id="update-release-notes" class="markdown-body"></div>
+          <div id="update-progress-wrap" class="update-progress-wrap hidden">
+            <div class="update-progress-track"><div id="update-progress-bar" class="update-progress-bar"></div></div>
+            <div id="update-progress-text" class="update-progress-text">准备下载…</div>
+            <div id="update-download-controls" class="update-download-controls" hidden>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-update-pause"><i data-lucide="pause"></i><span>暂停</span></button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-update-background"><i data-lucide="minimize-2"></i><span>后台下载</span></button>
+              <button type="button" class="btn btn-danger btn-sm" id="btn-update-stop"><i data-lucide="square"></i><span>停止</span></button>
+            </div>
           </div>
         </div>
         <div class="modal-actions" id="update-modal-actions">
@@ -2095,28 +2259,30 @@
     <div id="list-manage-modal" class="modal-overlay hidden">
       <div class="modal-content glass-card network-trust-list-modal">
         <h3 id="list-manage-title">管理列表</h3>
-        <p class="modal-description" id="list-manage-description">按 SSID 与 BSSID 精确管理 Wi-Fi 身份。</p>
-        <div class="network-trust-add-actions">
-          <button type="button" class="btn btn-secondary" id="btn-list-add-current">
-            <i data-lucide="locate-fixed"></i><span>添加当前 Wi-Fi</span>
-          </button>
-        </div>
-        <form id="list-manage-add-form" class="network-trust-add-form">
-          <label>
-            <span>其他 Wi-Fi 名称（SSID）</span>
-            <input id="list-manage-ssid" type="text" maxlength="32" autocomplete="off" placeholder="例如 bjut_wifi">
-          </label>
-          <label>
-            <span>BSSID</span>
-            <input id="list-manage-bssid" type="text" maxlength="17" autocomplete="off" autocapitalize="characters" placeholder="AA:BB:CC:DD:EE:FF">
-          </label>
-          <button type="submit" class="btn btn-secondary">
-            <i data-lucide="plus"></i><span>添加其他 Wi-Fi</span>
-          </button>
-        </form>
-        <p id="list-manage-status" class="form-hint" aria-live="polite"></p>
-        <div id="list-manage-content" class="network-trust-list-content">
-          <!-- Dynamically populated list items -->
+        <div class="modal-scroll-body">
+          <p class="modal-description" id="list-manage-description">按 SSID 与 BSSID 精确管理 Wi-Fi 身份。</p>
+          <div class="network-trust-add-actions">
+            <button type="button" class="btn btn-secondary" id="btn-list-add-current">
+              <i data-lucide="locate-fixed"></i><span>添加当前 Wi-Fi</span>
+            </button>
+          </div>
+          <form id="list-manage-add-form" class="network-trust-add-form">
+            <label>
+              <span>其他 Wi-Fi 名称（SSID）</span>
+              <input id="list-manage-ssid" type="text" maxlength="32" autocomplete="off" placeholder="例如 bjut_wifi">
+            </label>
+            <label>
+              <span>BSSID</span>
+              <input id="list-manage-bssid" type="text" maxlength="17" autocomplete="off" autocapitalize="characters" placeholder="AA:BB:CC:DD:EE:FF">
+            </label>
+            <button type="submit" class="btn btn-secondary">
+              <i data-lucide="plus"></i><span>添加其他 Wi-Fi</span>
+            </button>
+          </form>
+          <p id="list-manage-status" class="form-hint" aria-live="polite"></p>
+          <div id="list-manage-content" class="network-trust-list-content">
+            <!-- Dynamically populated list items -->
+          </div>
         </div>
         <div class="modal-actions">
           <button type="button" class="btn btn-primary" id="btn-list-manage-close">关闭</button>

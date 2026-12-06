@@ -16,12 +16,16 @@ export function setupAdvancedDiagnostics() {
     text.style.width = '100%';
     text.setAttribute('aria-label', '脱敏诊断信息');
     text.value = '正在准备脱敏诊断信息…';
-    form.append(note, text);
+    const scrollBody = document.createElement('div');
+    scrollBody.className = 'modal-scroll-body';
+    scrollBody.append(note, text);
+    form.append(scrollBody);
     const actions = document.createElement('div');
     actions.className = 'modal-actions';
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'btn btn-secondary';
+    cancel.setAttribute('data-cancel', '');
     cancel.textContent = '取消';
     cancel.onclick = close;
     const open = document.createElement('button');

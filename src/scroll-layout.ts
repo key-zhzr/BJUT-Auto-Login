@@ -1,6 +1,7 @@
 /** Center content in the visible window, regardless of native scrollbar style.
  * Measure the real gutter: overlay scrollbars use zero, classic ones do not. */
 export function setupScrollLayout(): void {
+  if (typeof document === 'undefined' || document.body.classList.contains('is-android')) return;
   const observed=new WeakSet<Element>();
   const update=(element:HTMLElement)=>{
     const style=getComputedStyle(element);

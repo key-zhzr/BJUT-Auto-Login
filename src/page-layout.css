@@ -21,7 +21,7 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
    This also works in WebKit versions without stable/both-edges support. */
 /* A transform on the page would make fixed mobile navigation page-relative. */
 #main-content > .page { position:relative; inset-inline-start:calc(var(--scroll-inset,0px) / 2); }
-.modal-content > * { translate:calc(var(--scroll-inset,0px) / 2) 0; }
+/* Modals scroll cleanly via .modal-scroll-body instead of shifting direct children sideways. */
 /* Only scrolling content reserves space. A root gutter exposes the native
    window background; menu gutters leave unpainted bands beside each option. */
 #main-content { isolation: isolate; }
@@ -58,7 +58,7 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
   background: rgba(148, 163, 184, 0.48);
 }
 @media(max-width:768px) {
-  :root[data-theme] body:not(.is-android) :is(.modal-content,.custom-select-options,.router-table-scroll,.billing-records-table-wrap)::-webkit-scrollbar { width:3px!important; height:3px!important; background:transparent!important; }
+  :root[data-theme] body:not(.is-android) :is(.modal-content,.modal-scroll-body,.custom-select-options,.router-table-scroll,.billing-records-table-wrap)::-webkit-scrollbar { width:3px!important; height:3px!important; background:transparent!important; }
   :root[data-theme] body:not(.is-android) #main-content::-webkit-scrollbar { width:3px!important; height:3px!important; background:transparent!important; }
   :root[data-theme] body:not(.is-android) :is(.logs-container,#router-logs-content)::-webkit-scrollbar { width:8px!important; height:8px!important; background:transparent!important; }
   :root[data-theme] body.is-android #main-content > .page:not(.page-slide-from-right):not(.page-slide-from-left):not(.page-slide-leave-left):not(.page-slide-leave-right) { animation: none; }
@@ -71,6 +71,51 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
     will-change: transform, opacity;
   }
 
+  :root[data-theme] body.is-android #main-content > #dashboard.is-predictive-underlay {
+    display: block !important;
+    z-index: 1 !important;
+    opacity: 0.6;
+    pointer-events: none;
+  }
+
+  :root[data-theme] body.is-android #main-content > .page.active.is-predictive-foreground {
+    position: relative;
+    z-index: 5 !important;
+    background: var(--theme-body-bg);
+    overflow: hidden;
+  }
+
+  :root[data-theme]:not([data-theme="winui"]) body.is-android.has-active-modal :is(#nav, .billing-mobile-nav) :is(.nav-liquid-bar-surface, .nav-liquid-droplet) {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  :root[data-theme] body.is-android #settings .settings-container {
+    position: relative;
+  }
+
+  :root[data-theme] body.is-android #settings-home.is-predictive-underlay {
+    display: grid !important;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    align-content: start;
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  :root[data-theme] body.is-android #settings .settings-subpage.is-predictive-foreground {
+    position: relative;
+    z-index: 4;
+    background: var(--theme-body-bg);
+  }
+
+  :root[data-theme] body.is-android #billing-center .billing-workbench-content {
+    transform: translate3d(0, 0, 0);
+    backface-visibility: hidden;
+    contain: layout style;
+  }
+
   :root[data-theme] body.is-android #main-content > .page:not(#billing-center):not(.active):not(.page-slide-leave-left):not(.page-slide-leave-right):not(.page-nav-stage) {
     display: block;
     position: absolute;
@@ -78,9 +123,9 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
     left: max(0.75rem, var(--safe-left));
     width: calc(100% - max(0.75rem, var(--safe-left)) - max(0.75rem, var(--safe-right)));
     height: auto;
-    max-height: 100%;
+    max-height: calc(100% - 1rem - var(--safe-top));
     overflow: clip;
-    overflow-clip-margin: 32px;
+    overflow-clip-margin: 0;
     opacity: 0.001;
     transform: translate3d(0, 0, 0);
     pointer-events: none;
@@ -97,7 +142,7 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
     left: max(0.75rem, var(--safe-left));
     width: calc(100% - max(0.75rem, var(--safe-left)) - max(0.75rem, var(--safe-right)));
     height: auto;
-    max-height: 100%;
+    max-height: calc(100% - 1rem - var(--safe-top));
     overflow: hidden;
     opacity: 0;
     transform: translate3d(200%, 0, 0);
@@ -316,7 +361,7 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
     scrollbar-width: none !important;
   }
   @media(max-width:768px) {
-    :root[data-theme] body:not(.is-android) :is(#main-content,.modal-content,.custom-select-options,.router-table-scroll,.billing-records-table-wrap) { scrollbar-width: thin; }
+    :root[data-theme] body:not(.is-android) :is(#main-content,.modal-content,.modal-scroll-body,.custom-select-options,.router-table-scroll,.billing-records-table-wrap) { scrollbar-width: thin; }
   }
 }
 :root[data-theme] #main-content > .page > .page-header {
@@ -413,6 +458,9 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
   justify-content: center;
   gap: .38rem;
 }
+:root[data-theme] #btn-open-billing[hidden] {
+  display: none !important;
+}
 :root[data-theme] body.is-android :is(#btn-open-billing, .diagnostics-actions .btn:not(.btn-icon), .logs-actions .btn:not(.btn-icon)) {
   min-height: 44px;
 }
@@ -486,7 +534,7 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
   :root[data-theme] #logs .logs-actions .btn { flex: 0 0 auto; margin: 0; }
   :root[data-theme] #main-content > .page > .page-header { gap: .5rem; }
 }
-.config-transfer-dialog { width:min(100%,480px); max-width:480px; max-height:calc(100dvh - 2rem); overflow:auto; padding:1.5rem; }
+.config-transfer-dialog { --modal-pad-x: 1.5rem; width:min(92vw,520px); max-width:520px; max-height:calc(100dvh - 2rem); padding:1.5rem; }
 .config-transfer-dialog fieldset { border:0; margin:1rem 0; padding:0; }
 .config-transfer-dialog legend { font-weight:600; margin-bottom:.6rem; }
 .config-transfer-dialog .transfer-choices { display:flex; flex-wrap:wrap; gap:.8rem 1.2rem; }
@@ -959,7 +1007,7 @@ body.is-android :is(.logs-container, .router-table-scroll, .billing-records-tabl
 
   :root[data-theme]:not([data-theme="winui"]) body:not(.is-desktop) main,
   :root[data-theme]:not([data-theme="winui"]) body:not(.is-desktop).billing-center-active main {
-    padding-bottom: calc(6rem + var(--safe-bottom));
+    padding-bottom: calc(6.2rem + var(--safe-bottom));
   }
 }
 

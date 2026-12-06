@@ -220,11 +220,11 @@ body.is-desktop nav {
   pointer-events: none;
   border-left: 1px solid transparent;
   transition:
-    max-height 320ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin 320ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 160ms ease,
-    border-color 160ms ease,
-    visibility 0s linear 320ms;
+    max-height 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms cubic-bezier(0.2, 0.7, 0.3, 1),
+    border-color 220ms ease,
+    visibility 0s linear 260ms;
 }
 
 #nav.dashboard-expanded .nav-dashboard-children {
@@ -304,11 +304,11 @@ body.is-desktop nav {
   pointer-events: none;
   border-left: 1px solid transparent;
   transition:
-    max-height 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 150ms ease,
-    border-color 150ms ease,
-    visibility 0s linear 300ms;
+    max-height 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms cubic-bezier(0.2, 0.7, 0.3, 1),
+    border-color 220ms ease,
+    visibility 0s linear 260ms;
 }
 
 #nav.billing-active .nav-billing-tree {
@@ -2553,8 +2553,6 @@ input:checked + .slider:before { transform: translateX(24px); }
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
-  max-height: min(52vh, 420px);
-  overflow-y: auto;
 }
 
 .switch-account-option {
@@ -2893,9 +2891,6 @@ body.is-android .diagnostic-info-icon-btn {
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
-  max-height: min(44vh, 360px);
-  overflow-y: auto;
-  padding-right: 0.15rem;
 }
 .diagnostic-detail-item {
   padding: 0.62rem 0.78rem;
@@ -3361,10 +3356,6 @@ body.is-android .diagnostic-info-icon-btn {
   color: var(--text-muted);
   font-size: 0.85rem;
   line-height: 1.65;
-  max-height: 60vh;
-  overflow-y: auto;
-  margin-bottom: 1.25rem;
-  padding-right: 0.35rem;
 }
 
 .tos-intro {
@@ -3520,7 +3511,7 @@ body.is-android .diagnostic-info-icon-btn {
 .network-profile-info { min-width: 0; flex: 1; }
 .network-profile-info strong { display: block; }
 .network-profile-actions { display: flex; gap: 0.45rem; flex-shrink: 0; }
-.network-profile-modal-content { max-width: 620px; max-height: 88dvh; overflow-y: auto; }
+.network-profile-modal-content { width: min(92vw, 640px); max-width: 640px; max-height: 88dvh; }
 .profile-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1rem; }
 .profile-checkbox { display: flex; align-items: center; gap: 0.5rem; color: var(--text-muted); }
 .profile-auto-login-types {
@@ -3968,6 +3959,12 @@ body.is-android .diagnostic-info-icon-btn {
     max-width: none;
   }
   .setting-item-notification-mode #setting-android-notification-mode { flex-basis: auto; }
+  .setting-item-notification-mode .custom-option {
+    white-space: normal;
+    overflow-wrap: break-word;
+    line-height: 1.38;
+    text-overflow: clip;
+  }
   .profile-form-grid { grid-template-columns: 1fr; }
   .network-profile-row { align-items: flex-start; flex-direction: column; }
   .network-profile-actions { width: 100%; }
@@ -4664,23 +4661,103 @@ body.is-android .settings-group {
   transition: opacity 0.3s ease, visibility 0s linear 0.3s;
 }
 .modal-content {
-  width: 90%; max-width: 400px;
+  --modal-pad-x: 1.5rem;
+  width: min(92vw, 480px);
+  max-width: 480px;
   max-height: calc(100dvh - 1.5rem - var(--safe-top) - var(--safe-bottom));
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   transform: translateY(0) scale(1);
   transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .modal-overlay.hidden .modal-content {
   transform: translateY(20px) scale(0.95);
 }
+.modal-content > h2,
+.modal-content > h3,
+.modal-content > .update-modal-header,
+.modal-content > .alipay-payment-modal-header,
+.modal-content > .basic-sheet-grabber,
+.modal-content > .basic-sheet-header {
+  flex: 0 0 auto;
+}
+.modal-content > form,
+.modal-content #router-connection-settings {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.modal-content #router-connection-settings > summary {
+  flex: 0 0 auto;
+}
+.modal-content #router-connection-settings > form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  margin-block: 0.75rem 0;
+}
+.modal-scroll-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  margin-inline: calc(var(--modal-pad-x, 1.5rem) * -1);
+  padding: 2px var(--modal-pad-x, 1.5rem) 4px;
+}
+.modal-scroll-body::-webkit-scrollbar-track {
+  margin-block: 6px;
+}
 .modal-content h3 { margin-bottom: 1rem; }
-.modal-actions { display: flex; gap: 1rem; justify-content: flex-end; margin-top: 1.5rem; }
+.modal-actions {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 1rem;
+  justify-content: flex-end;
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--theme-border, var(--card-border));
+}
+.modal-content.switch-account-modal-content {
+  width: min(92vw, 500px);
+  max-width: 500px;
+}
+.modal-content.tos-modal-content {
+  width: min(92vw, 580px);
+  max-width: 580px;
+}
+.modal-content.network-profile-modal-content {
+  width: min(92vw, 640px);
+  max-width: 640px;
+}
+.modal-content.router-connect-modal-content {
+  width: min(94vw, 560px);
+  max-width: 560px;
+}
+.modal-content.network-trust-list-modal {
+  width: min(92vw, 580px);
+  max-width: 580px;
+}
+#alert-modal .modal-content,
+#confirm-modal .modal-content,
+#delete-modal .modal-content {
+  width: min(92vw, 420px);
+  max-width: 420px;
+}
+#security-modal .modal-content {
+  width: min(92vw, 460px);
+  max-width: 460px;
+}
 
 .alipay-payment-modal-content {
   width: min(92%, 650px);
   max-width: 650px;
-  max-height: min(90dvh, 700px);
-  overflow-y: auto;
+  max-height: min(90dvh, 720px);
 }
 
 .alipay-payment-modal-header,
@@ -4945,7 +5022,7 @@ body.is-android .settings-group {
 .update-modal-content {
   width: min(94vw, 700px);
   max-width: 700px;
-  max-height: min(88vh, 780px);
+  max-height: min(88dvh, 780px);
   display: flex;
   flex-direction: column;
 }
@@ -5178,18 +5255,26 @@ body.is-android .settings-group {
 }
 
 @media (max-width: 540px) {
-  #update-modal-actions {
+  #update-modal #update-modal-actions {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+    gap: 10px;
   }
 
-  #update-modal-actions .btn {
+  #update-modal #update-modal-actions .btn,
+  #update-modal #update-download-controls .btn {
     width: 100%;
     min-width: 0;
+    height: auto;
+    min-height: 44px;
+    padding: 8px 12px;
     white-space: normal;
+    word-break: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
   }
 
-  #btn-update-confirm {
+  #update-modal #btn-update-confirm {
     grid-column: 1 / -1;
   }
 }
@@ -5219,6 +5304,20 @@ body.is-android .settings-group {
   body:not(.is-android) .btn-icon.danger:hover { color: #ef4444; background: rgba(239, 68, 68, 0.1); }
 }
 
+.password-text {
+  display: inline-block;
+  width: 7.5em;
+  max-width: 100%;
+  font-family: monospace;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
 /* Password Toggle Slash Overlay */
 .toggle-password::after,
 .action-toggle-password::after {
@@ -5229,18 +5328,24 @@ body.is-android .settings-group {
   background-color: currentColor;
   transform-origin: center;
   margin: 0;
-  translate: -50% -50%;
-  transform: rotate(45deg) scaleX(0);
-  transition: transform 0.35s cubic-bezier(0.25, 1, 0.5, 1);
+  transform: translate3d(-50%, -50%, 0) rotate(45deg) scaleX(0.01);
+  opacity: 0;
+  transition: transform 0.28s cubic-bezier(0.25, 1, 0.5, 1), opacity 0.22s ease;
   border-radius: 2px;
   box-shadow: 0 0 0 2px var(--theme-card-solid, #1b273b);
   box-sizing: content-box;
   pointer-events: none;
+  will-change: transform, opacity;
 }
 
 .toggle-password.hide-password::after,
 .action-toggle-password.hide-password::after {
-  transform: rotate(45deg) scaleX(1);
+  transform: translate3d(-50%, -50%, 0) rotate(45deg) scaleX(1);
+  opacity: 1;
+}
+
+:root[data-theme] body.is-android :is(.toggle-password, .action-toggle-password)::after {
+  box-shadow: none !important;
 }
 
 /* Drag & Drop */
@@ -5256,6 +5361,7 @@ body.is-android .settings-group {
 }
 .drag-handle:active { cursor: grabbing; }
 .account-item {
+  contain: layout style;
   user-select: none;
   -webkit-user-select: none;
   -webkit-user-drag: none;
@@ -5551,6 +5657,14 @@ body.is-android .titlebar {
   text-overflow: ellipsis;
 }
 
+.setting-item-notification-mode .custom-option,
+.setting-item-vpn .custom-option {
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.38;
+  text-overflow: clip;
+}
+
 @media (hover: hover) and (pointer: fine) {
   body:not(.is-android) .custom-option:hover {
     background: rgba(255, 255, 255, 0.08);
@@ -5597,6 +5711,10 @@ body.is-android .titlebar {
   to { transform: rotate(360deg); }
 }
 
+.macos-only {
+  display: none !important;
+}
+
 .is-macos .macos-only {
   display: flex !important;
 }
@@ -5631,9 +5749,7 @@ body.is-android .titlebar {
 }
 
 .network-trust-list-content {
-  max-height: 260px;
-  overflow-y: auto;
-  margin: 0.75rem 0 1rem;
+  margin: 0.75rem 0 0.5rem;
   background: color-mix(in srgb, var(--card-bg) 72%, transparent);
   border: 1px solid var(--card-border);
   border-radius: 10px;
@@ -5826,7 +5942,8 @@ html.keyboard-open {
 .config-qr-overlay.is-closing .config-qr-dialog {
   transform: translateY(16px) scale(0.96);
 }
-.config-qr-dialog { text-align:center; max-width:560px; max-height:calc(100dvh - 3rem); overflow-y:auto; }
+.config-qr-dialog { text-align:center; width: min(92vw, 560px); max-width:560px; max-height:calc(100dvh - 3rem); }
+.config-qr-close { flex: 0 0 auto; align-self: center; margin-top: 0.75rem; }
 .config-qr-body canvas { width:min(100%,440px,max(160px,calc(100dvh - 260px))); height:auto; border-radius:12px; }
 .config-qr-actions { justify-content:center; margin:1rem 0; }
 .config-qr-status { margin:0.8rem 0; color:var(--text-muted); }
@@ -5952,15 +6069,71 @@ html.keyboard-open {
 @media(max-width:600px) { .router-editor-grid{grid-template-columns:minmax(0,1fr)}.router-admin-modal{padding:1.25rem}.router-account-row{flex-wrap:wrap}.router-account-row .router-actions{width:100%} }
 @media(prefers-reduced-motion:reduce) { .router-enter,#router-dashboard,#router-accounts-panel,#router-logs-panel,#router-settings-form, #router-service-advanced[open] > *, .router-port-details[open] > p{animation:none!important}.router-path,.router-port-state,.router-account-row{transition:none!important} }
 
-.presentation-dialog { width:min(560px,calc(100vw - 2rem)); padding:1.5rem; max-height:calc(100dvh - 3rem); overflow:auto; }
-.presentation-dialog h3 { margin:0 0 1rem; }
-.presentation-dialog h4 { margin:.75rem 0; }
-.presentation-dialog p { line-height:1.6; }
-.presentation-dialog fieldset { margin:1rem 0;padding:.75rem;border:1px solid var(--card-border);border-radius:10px;min-width:0; }
-.presentation-dialog .form-group { display:grid;gap:.5rem;margin-block:.85rem; }
-.tray-menu-order-row { display:flex;align-items:center;gap:.4rem;margin-block:.5rem; }
-.tray-menu-order-row label { display:flex;align-items:center;gap:.5rem;flex:1;cursor:pointer; }
-.tray-menu-order-row input { flex:none; }
+.modal-content.presentation-dialog:not(.onboarding-dialog) {
+  --modal-pad-x: 1.5rem;
+  width: min(580px, calc(100vw - 2rem));
+  max-width: 580px;
+  padding: 1.5rem;
+  max-height: calc(100dvh - 3rem);
+  overflow: hidden;
+}
+#diagnostic-step-details-dialog .modal-content.presentation-dialog,
+#issue-preview-dialog .modal-content.presentation-dialog {
+  width: min(640px, calc(100vw - 2rem));
+  max-width: 640px;
+}
+#usage-confirm-dialog .modal-content.presentation-dialog,
+#shortcut-login-dialog .modal-content.presentation-dialog {
+  width: min(460px, calc(100vw - 2rem));
+  max-width: 460px;
+}
+.presentation-dialog h3 { margin: 0 0 1rem; }
+.presentation-dialog h4 { margin: .75rem 0; }
+.presentation-dialog p { line-height: 1.6; }
+.presentation-dialog fieldset { margin: 1rem 0; padding: .75rem; border: 1px solid var(--card-border); border-radius: 10px; min-width: 0; }
+.presentation-dialog .form-group { display: grid; gap: .5rem; margin-block: .85rem; }
+.presentation-dialog .transfer-note { margin: 0.5rem 0; font-size: 0.82rem; color: var(--text-muted); }
+.presentation-dialog .transfer-error { color: var(--error); min-height: 1.2em; font-size: 0.84rem; margin: 0.35rem 0 0; }
+.presentation-dialog .transfer-choices { display: flex; flex-wrap: wrap; gap: 0.8rem 1.2rem; }
+.presentation-dialog .transfer-choices label { display: flex; align-items: center; gap: 0.45rem; cursor: pointer; }
+.tray-menu-order-row { display: flex; align-items: center; gap: .4rem; margin-block: .5rem; }
+.tray-menu-order-row label { display: flex; align-items: center; gap: .5rem; flex: 1; cursor: pointer; }
+.tray-menu-order-row input { flex: none; }
+.custom-file-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.65rem;
+}
+.custom-file-picker > .custom-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  max-width: 1px;
+  max-height: 1px;
+  padding: 0;
+  margin: -1px;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.custom-file-name {
+  min-width: 0;
+  flex: 1 1 8rem;
+  font-size: 0.82rem;
+  color: var(--theme-text-muted, var(--text-muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tray-custom-icon-group small {
+  font-size: 0.76rem;
+  color: var(--theme-text-muted, var(--text-muted));
+}
 
 /* Unified native form controls (checkbox, radio, date/datetime-local, select) */
 input[type="checkbox"]:not(.switch input),
@@ -6723,6 +6896,102 @@ body.is-android.keyboard-open .onboarding-floating-resume {
   border-radius: 14px;
 }
 .onboarding-resume[hidden] { display: none; }
+
+.update-available-banner {
+  padding: 0.85rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  border-radius: 16px;
+  border-color: color-mix(in srgb, var(--primary-color) 36%, var(--card-border));
+}
+.update-available-banner[hidden] { display: none !important; }
+.update-available-copy { min-width: 0; flex: 1 1 14rem; }
+.update-available-copy strong { display: block; font-size: 0.92rem; font-weight: 600; color: var(--text-main); }
+.update-available-copy p { margin: 0.2rem 0 0; font-size: 0.82rem; color: var(--text-muted); }
+.update-available-actions { display: flex; align-items: center; gap: 0.5rem; flex: 0 0 auto; }
+
+.about-update-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0.95rem;
+  margin-bottom: 0.85rem;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--primary-color) 36%, var(--card-border));
+  background: rgba(var(--primary-rgb), 0.1);
+  font-size: 0.85rem;
+}
+.about-update-notice[hidden] { display: none !important; }
+.about-update-notice span { min-width: 0; flex: 1 1 auto; color: var(--text-main); }
+
+.update-check-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0.95rem;
+  margin-bottom: 0.85rem;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--primary-color) 32%, var(--card-border));
+  background: rgba(var(--primary-rgb), 0.08);
+  font-size: 0.84rem;
+}
+.update-check-progress-row[hidden] { display: none !important; }
+.update-check-progress-row #update-check-status-text { min-width: 0; flex: 1 1 auto; color: var(--primary-color); font-size: 0.84rem; font-weight: 500; }
+.update-check-progress-row #btn-cancel-update-check { flex: 0 0 auto; }
+
+/* Full-bleed rounded disclosure summaries so InkSparkle follows outer card radius instead of inset rectangles */
+:is(details.glass-card, details.diagnostic-panel, details.network-events-panel, details.billing-collapsible-panel) {
+  --disclosure-pad-y: 1.25rem;
+  --disclosure-pad-x: 1.35rem;
+  overflow: clip;
+  padding: var(--disclosure-pad-y) var(--disclosure-pad-x);
+}
+details.billing-collapsible-panel.glass-card {
+  --disclosure-pad-y: 1.5rem;
+  --disclosure-pad-x: 1.5rem;
+}
+@media (max-width: 768px) {
+  details.billing-collapsible-panel.glass-card {
+    --disclosure-pad-y: 1rem;
+    --disclosure-pad-x: 1rem;
+  }
+}
+@container billing-center (max-width: 24rem) {
+  details.billing-collapsible-panel.glass-card {
+    --disclosure-pad-y: 0.78rem;
+    --disclosure-pad-x: 0.78rem;
+  }
+}
+@media (max-width: 640px) {
+  details.diagnostic-panel {
+    --disclosure-pad-y: 1.05rem;
+    --disclosure-pad-x: 1.05rem;
+  }
+}
+:is(details.glass-card, details.diagnostic-panel, details.network-events-panel, details.billing-collapsible-panel) > summary {
+  margin: calc(-1 * var(--disclosure-pad-y)) calc(-1 * var(--disclosure-pad-x));
+  padding: var(--disclosure-pad-y) var(--disclosure-pad-x);
+  /* Chromium <details> wraps <summary> in an internal UA shadow <slot>, so `border-radius: inherit`
+     resolves to the slot's 0px instead of <details>'s radius. Mirror the card radius token explicitly. */
+  border-radius: var(--theme-card-radius, 16px);
+}
+:is(details.glass-card, details.diagnostic-panel, details.network-events-panel, details.billing-collapsible-panel)[open] > summary {
+  margin-bottom: calc(1rem - var(--disclosure-pad-y));
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+details.network-events-panel[open] > summary {
+  margin-bottom: calc(0.2rem - var(--disclosure-pad-y));
+}
+details:not(.glass-card):not(.diagnostic-panel):not(.network-events-panel):not(.billing-collapsible-panel) > summary {
+  border-radius: var(--theme-control-radius, 12px);
+}
 body.is-android .desktop-only { display: none; }
 
 .device-usage-panel { padding:1.25rem;margin-block:1rem;min-width:0; }
@@ -6817,4 +7086,487 @@ summary,
 svg {
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* Dashboard Unified 2-Column Grid, Concentric Traffic Gauge & FlClash Edit Mode */
+.dashboard-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+  align-items: stretch;
+}
+
+@media (min-width: 769px) {
+  .dashboard-grid {
+    gap: 1rem;
+  }
+}
+
+.dashboard-grid > [data-dashboard-widget] {
+  position: relative;
+  min-width: 0;
+  grid-column: 1 / -1;
+}
+
+.dashboard-grid > [data-dashboard-widget][data-widget-span="compact"]:not(.is-orphan-span) {
+  grid-column: span 1;
+}
+
+.dashboard-grid > [data-dashboard-widget][data-widget-span="compact"].is-orphan-span {
+  grid-column: 1 / -1;
+}
+
+.dashboard-grid > :is(
+  .dashboard-override-card,
+  .dashboard-update-bar,
+  .dual-stack-status,
+  .router-dashboard,
+  .device-usage-panel
+) {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+#dashboard-status-bundle {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+#dashboard-status-bundle > .status-card {
+  margin-bottom: 0;
+}
+
+.dashboard-grid > #dashboard-local-label {
+  grid-column: 1 / -1;
+  margin: 0.15rem 0 -0.2rem;
+}
+
+.dashboard-grid > [data-dashboard-widget][hidden],
+#dashboard-local-label[hidden],
+#dashboard-addable-tray[hidden] {
+  display: none !important;
+}
+
+.dashboard-compact-card {
+  min-width: 0;
+  padding: 0.92rem 0.96rem;
+  gap: 0.72rem;
+  align-items: flex-start;
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+@media (min-width: 680px) {
+  .dashboard-compact-card {
+    padding: 1.05rem 1.2rem;
+    gap: 0.9rem;
+  }
+}
+
+@media (max-width: 400px) {
+  .dashboard-compact-card {
+    padding: 0.84rem 0.82rem;
+    gap: 0.56rem;
+  }
+
+  .dashboard-compact-card > svg {
+    width: 28px;
+    height: 28px;
+  }
+}
+
+.dashboard-compact-card .info-content {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.dashboard-compact-card .info-content h4 {
+  margin-bottom: 0.28rem;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dashboard-compact-card .info-content p {
+  font-size: clamp(0.98rem, 3.6vw, 1.22rem);
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.info-card-sub {
+  display: block;
+  margin-top: 0.22rem;
+  font-size: 0.72rem;
+  line-height: 1.25;
+  color: var(--text-muted);
+}
+
+#dashboard-flow-card.is-flow-toggleable {
+  cursor: pointer;
+}
+
+#dashboard-flow-card.is-flow-toggleable:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  body:not(.is-android) #dashboard:not(.is-editing) #dashboard-flow-card.is-flow-toggleable:hover {
+    border-color: color-mix(in srgb, var(--primary-color) 42%, var(--card-border));
+  }
+}
+
+/* Dual-Ring Total Flow Progress Card */
+.traffic-gauge-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 0.55rem;
+}
+
+.traffic-gauge-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.traffic-gauge-header h4 {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.traffic-gauge-package {
+  max-width: 68%;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.67rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--primary-color);
+  background: rgba(var(--primary-rgb), 0.12);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.traffic-gauge-package[hidden] {
+  display: none !important;
+}
+
+.traffic-gauge-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.48rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.traffic-gauge-ring-wrap {
+  position: relative;
+  width: 86px;
+  height: 86px;
+  flex: 0 0 auto;
+}
+
+.traffic-gauge-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.traffic-gauge-track-inner {
+  stroke: rgba(var(--primary-rgb), 0.16);
+}
+
+.traffic-gauge-arc-inner {
+  stroke: var(--primary-color, #3b82f6);
+  transition: stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1), stroke 220ms ease;
+}
+
+.traffic-gauge-track-outer {
+  stroke: rgba(245, 158, 11, 0.16);
+}
+
+.traffic-gauge-arc-outer {
+  stroke: var(--warning, #f59e0b);
+  transition: stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1), stroke 220ms ease;
+}
+
+.traffic-gauge-card.is-inner-unlimited .traffic-gauge-arc-inner,
+.traffic-gauge-card.is-outer-capped .traffic-gauge-arc-outer,
+.traffic-gauge-card.is-outer-unlimited .traffic-gauge-arc-outer {
+  stroke: var(--success, #10b981);
+}
+
+.traffic-gauge-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+  padding: 13px;
+}
+
+#traffic-gauge-center-value {
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#traffic-gauge-center-label {
+  font-size: 0.58rem;
+  color: var(--text-muted);
+  line-height: 1.15;
+  margin-top: 2px;
+}
+
+.traffic-gauge-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  width: 100%;
+  min-width: 0;
+  font-size: 0.69rem;
+  color: var(--text-muted);
+}
+
+.traffic-gauge-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.36rem;
+  min-width: 0;
+}
+
+.traffic-gauge-legend-item > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.traffic-gauge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+
+.traffic-gauge-legend-item.is-inner .traffic-gauge-dot {
+  background: var(--primary-color, #3b82f6);
+}
+
+.traffic-gauge-legend-item.is-outer .traffic-gauge-dot {
+  background: var(--warning, #f59e0b);
+}
+
+.traffic-gauge-card.is-inner-unlimited .traffic-gauge-legend-item.is-inner .traffic-gauge-dot,
+.traffic-gauge-card.is-outer-capped .traffic-gauge-legend-item.is-outer .traffic-gauge-dot,
+.traffic-gauge-card.is-outer-unlimited .traffic-gauge-legend-item.is-outer .traffic-gauge-dot {
+  background: var(--success, #10b981);
+}
+
+@media (min-width: 680px) {
+  .traffic-gauge-body {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.85rem;
+  }
+
+  .traffic-gauge-ring-wrap {
+    width: 82px;
+    height: 82px;
+  }
+}
+
+.traffic-gauge-card.is-orphan-span .traffic-gauge-body {
+  flex-direction: row;
+  align-items: center;
+  gap: 1rem;
+}
+
+/* Dashboard Edit Mode */
+.dashboard-widget-remove-btn {
+  display: none;
+}
+
+#dashboard.is-editing .dashboard-grid > [data-dashboard-widget] {
+  cursor: grab;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+#dashboard.is-editing.is-widget-reordering .dashboard-grid > [data-dashboard-widget] {
+  touch-action: none;
+}
+
+#dashboard.is-editing .dashboard-grid > [data-dashboard-widget] > :not(.dashboard-widget-remove-btn) {
+  pointer-events: none !important;
+}
+
+#dashboard.is-editing .dashboard-grid > [data-dashboard-widget] > .dashboard-widget-remove-btn {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 6;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  background: #ef5350;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(239, 83, 80, 0.34);
+  cursor: pointer;
+  pointer-events: auto !important;
+}
+
+.dashboard-widget-slot {
+  grid-column: 1 / -1;
+  border-radius: 22px;
+  border: 2px dashed rgba(var(--primary-rgb), 0.45);
+  background: rgba(var(--primary-rgb), 0.08);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.dashboard-widget-slot[data-widget-span="compact"]:not(.is-orphan-span) {
+  grid-column: span 1;
+}
+
+.dashboard-grid > .is-widget-dragging {
+  cursor: grabbing !important;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.22) !important;
+  opacity: 0.96;
+}
+
+.dashboard-addable-tray {
+  margin-top: 1.25rem;
+  padding-top: 0.25rem;
+}
+
+.dashboard-addable-title {
+  margin: 0 0 0.65rem 0.25rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.dashboard-addable-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+}
+
+@media (min-width: 680px) {
+  .dashboard-addable-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.dashboard-addable-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.78rem;
+  width: 100%;
+  padding: 0.85rem 1rem;
+  border-radius: 20px;
+  border: 1px solid var(--theme-border, var(--card-border));
+  background: var(--card-bg);
+  color: var(--text-main);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.dashboard-addable-plus {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--primary-color, #3b82f6);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.dashboard-addable-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: rgba(var(--primary-rgb), 0.12);
+  color: var(--primary-color, #3b82f6);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.dashboard-addable-copy {
+  min-width: 0;
+  display: grid;
+  gap: 0.12rem;
+}
+
+.dashboard-addable-copy strong {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.dashboard-addable-copy small {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .traffic-gauge-arc-inner,
+  .traffic-gauge-arc-outer,
+  .dashboard-compact-card {
+    transition: none;
+  }
 }

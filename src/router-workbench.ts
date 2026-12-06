@@ -58,6 +58,8 @@ export class RouterWorkbench {
     confirm: (message:string,title:string,label:string)=>Promise<boolean>;
     onLogsAvailabilityChange?: (available: boolean) => void;
     onRouterLogsUpdated?: (text: string, errorMessage?: string) => void;
+    onDashboardWidgetAvailabilityChange?: (id: 'router-dashboard' | 'router-device-usage', available: boolean) => void;
+    onLocalHeadingVisibilityChange?: (visible: boolean) => void;
   }) {
     for (const id of ['btn-router-discover','btn-router-settings-discover']) byId(id).addEventListener('click', () => { void this.discover(); });
     byId('btn-router-auto-connect').addEventListener('click', () => options.connect(this.candidates[0]?.address));
@@ -89,7 +91,9 @@ export class RouterWorkbench {
   }
 
   private syncDashboardVisibility(): void {
-    setVisible(byId('router-dashboard'), this.hasActiveConnection || this.candidates.length > 0);
+    const visible = this.hasActiveConnection || this.candidates.length > 0;
+    setVisible(byId('router-dashboard'), visible);
+    this.options.onDashboardWidgetAvailabilityChange?.('router-dashboard', visible);
   }
 
   private invalidateDiscovery(): void {
@@ -141,14 +145,17 @@ export class RouterWorkbench {
     this.setControlsAvailable(true);
     const firstConnection = !this.snapshot;
     this.snapshot = data; this.admin.update(data);
-    setVisible(byId('router-device-usage-panel'),this.supports('traffic_charts'));
-    if(firstConnection && this.supports('traffic_charts')) {
+    const supportsTrafficCharts = this.supports('traffic_charts');
+    setVisible(byId('router-device-usage-panel'), supportsTrafficCharts);
+    this.options.onDashboardWidgetAvailabilityChange?.('router-device-usage', supportsTrafficCharts);
+    if(firstConnection && supportsTrafficCharts) {
       this.trafficView.showError('正在读取路由器流量统计…');
       void this.reloadTraffic();
     }
     if(reconnect)this.admin.resume();
     this.syncDashboardVisibility();
     for (const id of ['router-accounts-panel','router-billing-source','dashboard-local-label','router-local-accounts-title']) setVisible(byId(id), true);
+    this.options.onLocalHeadingVisibilityChange?.(true);
     this.options.onLogsAvailabilityChange?.(true);
     byId('btn-router-auto-connect').hidden = true;
     byId('btn-router-discover').hidden = true;
@@ -170,7 +177,9 @@ export class RouterWorkbench {
   }
 
   disconnect(): void {
-    setVisible(byId('router-device-usage-panel'),false);this.trafficView.render([],'已断开路由器');this.lastTraffic=0;
+    setVisible(byId('router-device-usage-panel'),false);
+    this.options.onDashboardWidgetAvailabilityChange?.('router-device-usage', false);
+    this.trafficView.render([],'已断开路由器');this.lastTraffic=0;
     this.trafficRevision++;this.trafficReader.clear();
     this.billingCenter.invalidate();
     this.generation++; this.snapshot = null;
@@ -178,6 +187,7 @@ export class RouterWorkbench {
     this.portAccounts.forEach(select=>select.close());this.portAccounts.clear();
     this.ports.clear(); this.samples.clear(); byId('router-uplink-status').replaceChildren();
     for (const id of ['router-accounts-panel','router-billing-source','router-settings-form','dashboard-local-label','router-local-accounts-title']) setVisible(byId(id), false);
+    this.options.onLocalHeadingVisibilityChange?.(false);
     this.options.onLogsAvailabilityChange?.(false);
     this.options.onRouterLogsUpdated?.('');
     this.selectBillingSource(false);

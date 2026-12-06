@@ -47,6 +47,10 @@ interface Window {
   __nativeNetworkChanged?: (source?: string) => void;
   __nativeNotificationAction?: (action: 'check' | 'pause' | 'resume') => Promise<void>;
   __handleAndroidBack?: () => boolean;
+  __predictiveBackStart?: (edge?: number) => boolean;
+  __predictiveBackProgress?: (progress: number, edge?: number) => void;
+  __predictiveBackCancel?: () => void;
+  __predictiveBackCommit?: () => boolean;
   __nativeKeepAlive?: () => void;
   __nativeKeyboardChanged?: (visible: boolean, availableHeight: number) => void;
   __nativeSafeAreaInsets?: (top: number, right: number, bottom: number, left: number) => void;

@@ -75,6 +75,8 @@ export async function showDiagnosticStepDetailsModal(
 ): Promise<void> {
   const { form, close } = presentationDialog('diagnostic-step-details-dialog', step.label);
   form.classList.add('diagnostic-details-modal');
+  const scrollBody = document.createElement('div');
+  scrollBody.className = 'modal-scroll-body diagnostic-details-scroll';
 
   const meta = STEP_STATUS_META[step.status] ?? STEP_STATUS_META.checking;
   const statusRow = document.createElement('div');
@@ -88,14 +90,14 @@ export async function showDiagnosticStepDetailsModal(
   durationPill.className = 'diagnostic-detail-duration';
   durationPill.textContent = `耗时 ${Math.round(step.durationMs)} ms`;
   statusRow.append(statusBadge, durationPill);
-  form.append(statusRow);
+  scrollBody.append(statusRow);
 
   const rawMessage = (step.message || '').trim();
   if (step.summary && step.summary.trim() && step.summary.trim() !== rawMessage) {
     const summaryBox = document.createElement('p');
     summaryBox.className = 'diagnostic-details-summary';
     summaryBox.textContent = step.summary.trim();
-    form.append(summaryBox);
+    scrollBody.append(summaryBox);
   }
 
   const lines = rawMessage ? rawMessage.split('\n').map(item => item.trim()).filter(Boolean) : [];
@@ -129,7 +131,7 @@ export async function showDiagnosticStepDetailsModal(
     empty.textContent = '暂无更多细节';
     detailsList.append(empty);
   }
-  form.append(detailsList);
+  scrollBody.append(detailsList);
 
   if (step.connectivity) {
     const matrixWrap = document.createElement('section');
@@ -137,8 +139,9 @@ export async function showDiagnosticStepDetailsModal(
     const matrixTitle = document.createElement('h4');
     matrixTitle.textContent = '路径连通性明细';
     matrixWrap.append(matrixTitle, connectivityTable(step.connectivity));
-    form.append(matrixWrap);
+    scrollBody.append(matrixWrap);
   }
+  form.append(scrollBody);
 
   const actions = document.createElement('div');
   actions.className = 'modal-actions diagnostic-details-actions';

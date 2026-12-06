@@ -86,8 +86,9 @@
 }
 
 :root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content {
+  --modal-pad-x: 22px;
   border: 1px solid var(--basic-modal-border);
-  border-radius: 26px;
+  border-radius: 32px;
   padding: 22px 22px 20px;
   background: var(--basic-modal-surface);
   color: var(--theme-text);
@@ -143,12 +144,21 @@
   letter-spacing: -0.01em;
 }
 
-/* FlClash full-pill modal actions */
+/* FlClash full-pill modal actions (pinned cleanly below .modal-scroll-body) */
 :root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-actions {
   display: flex;
   gap: 10px;
   justify-content: stretch;
-  margin-top: 18px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--basic-modal-hairline);
+}
+
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="alert"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-actions:not(.security-actions),
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .modal-actions {
+  border-top-color: transparent;
+  padding-top: 4px;
+  margin-top: 10px;
 }
 
 :root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) .modal-actions:not(.security-actions):not(.alipay-payment-modal-actions):not(#update-modal-actions) > .btn {
@@ -271,7 +281,7 @@
   flex-shrink: 0;
 }
 
-:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group > label:has(> input:not([type="checkbox"]):not([type="radio"])) {
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group > label:has(> input:not([type="checkbox"]):not([type="radio"]):not([type="file"])) {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -279,7 +289,7 @@
   width: 100%;
 }
 
-:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group input:not([type="checkbox"]):not([type="radio"]) {
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
   flex: 1 1 auto;
   min-width: 0;
   width: 100%;
@@ -294,13 +304,13 @@
   text-align: right;
 }
 
-:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group input:not([type="checkbox"]):not([type="radio"]):focus {
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus {
   border: none !important;
   box-shadow: none !important;
   outline: none;
 }
 
-:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group:not(:has(label)) input:not([type="checkbox"]):not([type="radio"]) {
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="compact"] .form-group:not(:has(label)) input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
   text-align: left;
 }
 
@@ -403,7 +413,7 @@
   padding: 14px;
 }
 
-:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] .network-profile-modal-content > form > .form-group {
+:root[data-theme="basic"] .modal-overlay[data-basic-modal-form="complex"] .network-profile-modal-content > form .modal-scroll-body > .form-group {
   margin-bottom: 12px;
   padding: 12px 14px;
   border: 1px solid var(--basic-modal-group-border);
@@ -466,6 +476,7 @@
   }
 
   :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content {
+    --modal-pad-x: 18px;
     position: relative;
     z-index: 1;
     width: 100%;
@@ -489,6 +500,7 @@
   }
 
   :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content :is(
+    .modal-scroll-body,
     .markdown-body,
     .network-trust-list-content,
     .switch-account-options,
@@ -501,6 +513,32 @@
     overscroll-behavior: contain;
     touch-action: pan-y;
     -webkit-overflow-scrolling: touch;
+  }
+
+  @media (max-width: 540px) {
+    :root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) #update-modal-actions {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+      gap: 10px;
+    }
+
+    :root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) #update-modal-actions > .btn,
+    :root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) #update-download-controls > .btn {
+      width: 100%;
+      min-width: 0;
+      height: auto;
+      min-height: 44px;
+      padding: 8px 12px;
+      white-space: normal;
+      word-break: normal;
+      overflow-wrap: anywhere;
+      line-height: 1.25;
+      font-size: 0.88rem;
+    }
+
+    :root[data-theme="basic"] .modal-overlay:not(#onboarding-dialog):not(.onboarding-overlay) #btn-update-confirm {
+      grid-column: 1 / -1;
+    }
   }
 
   :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay) .modal-content :is(
@@ -522,6 +560,25 @@
     transform: translate3d(0, 100%, 0);
     opacity: 1;
     transition: transform 210ms cubic-bezier(0.32, 0, 0.67, 0);
+  }
+
+  :root[data-theme="basic"] body.is-android .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay):not(.hidden):not(.is-closing) .modal-content {
+    border-radius: 28px 28px 0 0;
+    will-change: transform;
+    contain: layout style paint;
+    backface-visibility: hidden;
+    animation: none !important;
+    transform: translate3d(0, 0, 0);
+    transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+    box-shadow:
+      0 -6px 20px rgba(0, 0, 0, 0.2),
+      0 40px 0 0 var(--basic-modal-surface);
+  }
+
+  @starting-style {
+    :root[data-theme="basic"] body.is-android .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay):not(.hidden):not(.is-closing) .modal-content {
+      transform: translate3d(0, 100%, 0);
+    }
   }
 
   :root[data-theme="basic"] .modal-overlay[data-basic-modal-kind="sheet"]:not(#onboarding-dialog):not(.onboarding-overlay).is-modal-dragging {

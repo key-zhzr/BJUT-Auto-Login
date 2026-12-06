@@ -120,16 +120,6 @@ pub(crate) fn get_usage_report(
     query: Option<crate::usage_history::Query>,
 ) -> UsageReport {
     let config = state.config.read().unwrap();
-    if !config.traffic_monitor_enabled {
-        return UsageReport {
-            enabled: false,
-            scope: config.traffic_monitor_scope.clone(),
-            accounts: vec![],
-            history: vec![],
-            series: vec![],
-            retention: config.traffic_retention.clone(),
-        };
-    }
     let store = state.device_usage.lock().unwrap();
     let all = config.traffic_monitor_scope == "all";
     let accounts = config

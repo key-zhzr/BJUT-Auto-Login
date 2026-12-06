@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Android 液态玻璃底栏 · 优化前后对照模拟页</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #eef2f7;
+      --card: #ffffff;
+      --border: rgba(15, 23, 42, 0.12);
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #2563eb;
+      --warn: #b45309;
+      --warn-bg: rgba(245, 158, 11, 0.12);
+      --ok: #047857;
+      --ok-bg: rgba(16, 185, 129, 0.12);
+    }
+    :root[data-scheme="dark"] {
+      color-scheme: dark;
+      --bg: #0b1220;
+      --card: #151e30;
+      --border: rgba(255, 255, 255, 0.14);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #60a5fa;
+      --warn: #fbbf24;
+      --warn-bg: rgba(245, 158, 11, 0.16);
+      --ok: #34d399;
+      --ok-bg: rgba(16, 185, 129, 0.16);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 14px 20px 22px;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .subtitle {
+      margin: 3px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    button {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 7px 14px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+    button:hover:not(:disabled) {
+      border-color: var(--accent);
+    }
+    .summary-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+      border-radius: 14px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .summary-highlight {
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(390px, 1fr));
+      gap: 20px;
+      max-width: 920px;
+      margin: 0 auto;
+    }
+    @media (max-width: 860px) {
+      .grid {
+        grid-template-columns: 1fr;
+        justify-items: center;
+      }
+    }
+    .variant-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+      width: 100%;
+      max-width: 422px;
+    }
+    .card-head {
+      width: 100%;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-title-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pill-tag {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .pill-tag.warn {
+      background: var(--warn-bg);
+      color: var(--warn);
+    }
+    .pill-tag.ok {
+      background: var(--ok-bg);
+      color: var(--ok);
+    }
+    .card-title {
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .card-meta {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .open-link {
+      flex: 0 0 auto;
+      padding: 4px 10px;
+      border-radius: 999px;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .metrics-strip {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(148, 163, 184, 0.08);
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+    }
+    .metric-val {
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .metric-label {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .phone-frame {
+      width: 390px;
+      height: 620px;
+      max-width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 26px;
+      overflow: hidden;
+      background: #0f172a;
+    }
+    iframe {
+      display: block;
+      width: 100%;
+      height: 100%;
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Android 液态玻璃底栏 · 优化前后对照模拟页</h1>
+      <p class="subtitle">左侧为优化前（三重 SVG backdrop-filter + 每帧全子树 CSS 变量重算 + 全路径遮罩），右侧为优化后（单层透镜滤波 + 直写合成层 + 智能遮罩裁剪）。</p>
+    </div>
+    <div class="controls">
+      <button type="button" class="primary" id="run-seq">一键顺序拖动压测（前 → 后）</button>
+      <button type="button" id="run-before">单测优化前</button>
+      <button type="button" id="run-after">单测优化后</button>
+      <button type="button" id="toggle-scheme">切换深色 / 浅色</button>
+      <button type="button" id="cycle-theme">切换主题：基础</button>
+      <button type="button" id="toggle-scroll">切换滚动背景</button>
+    </div>
+  </header>
+
+  <div class="summary-bar">
+    <span id="bench-status">点击“一键顺序拖动压测”在相同轨迹下依次压测左右两栏（顺序执行避免共享合成器互相干扰），也可直接用手指/鼠标按住底栏横向拖动查看实时帧率与视觉一致性。</span>
+    <span class="summary-highlight" id="bench-diff"></span>
+  </div>
+
+  <main class="grid">
+    <section class="variant-card" data-side="before">
+      <div class="card-head">
+        <div>
+          <div class="card-title-row">
+            <span class="pill-tag warn">BEFORE</span>
+            <span class="card-title">优化前</span>
+          </div>
+          <div class="card-meta">三重 SVG backdrop-filter + 继承变量 Style Recalc + path 遮罩</div>
+        </div>
+        <a class="open-link" href="/scripts/liquid-glass-perf-before.html?platform=android&no-router" target="_blank" rel="noopener">单独全屏</a>
+      </div>
+      <div class="metrics-strip">
+        <div><div class="metric-val" id="m-before-fps">--</div><div class="metric-label">平均 FPS</div></div>
+        <div><div class="metric-val" id="m-before-avg">--</div><div class="metric-label">帧耗时 / P95</div></div>
+        <div><div class="metric-val" id="m-before-max">--</div><div class="metric-label">首帧/峰值 Max</div></div>
+        <div><div class="metric-val" id="m-before-work">--</div><div class="metric-label">帧内渲染开销</div></div>
+      </div>
+      <div class="phone-frame">
+        <iframe id="frame-before" title="优化前液态玻璃底栏" src="/scripts/liquid-glass-perf-before.html?embed=1&platform=android&no-router"></iframe>
+      </div>
+    </section>
+
+    <section class="variant-card" data-side="after">
+      <div class="card-head">
+        <div>
+          <div class="card-title-row">
+            <span class="pill-tag ok">AFTER</span>
+            <span class="card-title">优化后（当前版本）</span>
+          </div>
+          <div class="card-meta">消除嵌套 backdrop-filter + 零继承变量直写合成层 + 全覆盖快速透明</div>
+        </div>
+        <a class="open-link" href="/scripts/liquid-glass-perf-after.html?platform=android&no-router" target="_blank" rel="noopener">单独全屏</a>
+      </div>
+      <div class="metrics-strip">
+        <div><div class="metric-val" id="m-after-fps">--</div><div class="metric-label">平均 FPS</div></div>
+        <div><div class="metric-val" id="m-after-avg">--</div><div class="metric-label">帧耗时 / P95</div></div>
+        <div><div class="metric-val" id="m-after-max">--</div><div class="metric-label">首帧/峰值 Max</div></div>
+        <div><div class="metric-val" id="m-after-work">--</div><div class="metric-label">帧内渲染开销</div></div>
+      </div>
+      <div class="phone-frame">
+        <iframe id="frame-after" title="优化后液态玻璃底栏" src="/scripts/liquid-glass-perf-after.html?embed=1&platform=android&no-router"></iframe>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const frames = {
+      before: document.getElementById('frame-before'),
+      after: document.getElementById('frame-after'),
+    };
+    const ready = { before: false, after: false };
+    const latestBench = { before: null, after: null };
+    const pendingBench = new Map();
+    let runSeqId = 1;
+    let scheme = 'light';
+    const themes = [
+      { id: 'basic', label: '基础' },
+      { id: 'apple27', label: 'Apple' },
+      { id: 'winui', label: 'WinUI' },
+    ];
+    let themeIdx = 0;
+    let scrollTop = 140;
+
+    function postBoth(payload) {
+      Object.values(frames).forEach(frame => {
+        frame.contentWindow?.postMessage({ type: 'liquid-perf-compare', ...payload }, '*');
+      });
+    }
+
+    function updateMetricsUi(variant, m) {
+      document.getElementById(`m-${variant}-fps`).textContent = m.frames ? `${m.fps.toFixed(1)}` : '--';
+      document.getElementById(`m-${variant}-avg`).textContent = m.frames ? `${m.avgMs.toFixed(1)} / ${m.p95Ms.toFixed(1)}ms` : '--';
+      document.getElementById(`m-${variant}-max`).textContent = m.frames ? `${m.maxMs.toFixed(1)} ms` : '--';
+      document.getElementById(`m-${variant}-work`).textContent = m.frames ? (m.workMs > 0 ? `${m.workMs.toFixed(2)} ms` : '--') : '--';
+
+      const b = latestBench.before;
+      const a = latestBench.after;
+      if (b && a && b.avgMs > 0 && a.avgMs > 0) {
+        const diffEl = document.getElementById('bench-diff');
+        const intervalRatio = Math.abs(b.avgMs - a.avgMs) / Math.max(b.avgMs, a.avgMs);
+        const workDiff = b.workMs > 0 && a.workMs > 0
+          ? `帧内渲染开销降低 ${(100 - (a.workMs / b.workMs) * 100).toFixed(0)}%（${b.workMs.toFixed(2)} → ${a.workMs.toFixed(2)} ms）`
+          : '';
+        if (intervalRatio >= 0.05) {
+          const speedup = (b.avgMs / a.avgMs).toFixed(2);
+          const pct = (100 - (a.avgMs / b.avgMs) * 100).toFixed(0);
+          diffEl.textContent =
+            `优化后平均帧耗时降低 ${pct}%（${speedup}×），P95 ${b.p95Ms.toFixed(1)} → ${a.p95Ms.toFixed(1)} ms`
+            + (workDiff ? `，${workDiff}` : '');
+        } else {
+          diffEl.textContent =
+            `当前屏幕已满帧 VSync（${a.fps.toFixed(0)} FPS）`
+            + (workDiff ? `，${workDiff}` : '')
+            + `，峰值耗时 ${b.maxMs.toFixed(1)} → ${a.maxMs.toFixed(1)} ms；可在 Mumu / 小米 15S Pro 打开“单独全屏”直测 120 FPS！`;
+        }
+      }
+    }
+
+    window.addEventListener('message', event => {
+      const data = event.data;
+      if (!data) return;
+      if (data.type === 'liquid-perf-ready' && (data.variant === 'before' || data.variant === 'after')) {
+        ready[data.variant] = true;
+        frames[data.variant].contentWindow?.postMessage(
+          { type: 'liquid-perf-compare', colorScheme: scheme, theme: themes[themeIdx].id, scrollTop },
+          '*',
+        );
+      } else if (data.type === 'liquid-perf-live' && data.metrics) {
+        updateMetricsUi(data.variant, data.metrics);
+      } else if (data.type === 'liquid-perf-result' && data.metrics) {
+        latestBench[data.variant] = data.metrics;
+        updateMetricsUi(data.variant, data.metrics);
+        const resolver = pendingBench.get(data.runId);
+        if (resolver) {
+          pendingBench.delete(data.runId);
+          resolver(data.metrics);
+        }
+      }
+    });
+
+    function runSideBench(variant) {
+      return new Promise((resolve, reject) => {
+        const id = runSeqId++;
+        const timer = setTimeout(() => {
+          pendingBench.delete(id);
+          reject(new Error(`Timeout waiting for ${variant} benchmark`));
+        }, 12000);
+        pendingBench.set(id, metrics => {
+          clearTimeout(timer);
+          resolve(metrics);
+        });
+        frames[variant].contentWindow?.postMessage(
+          { type: 'liquid-perf-compare', action: 'run-bench', runId: id, scrollTop },
+          '*',
+        );
+      });
+    }
+
+    const buttons = ['run-seq', 'run-before', 'run-after'].map(id => document.getElementById(id));
+    function setBusy(busy) {
+      buttons.forEach(btn => { btn.disabled = busy; });
+    }
+
+    document.getElementById('run-seq').addEventListener('click', async () => {
+      setBusy(true);
+      const status = document.getElementById('bench-status');
+      try {
+        status.textContent = '正在顺序压测 [1/2]：优化前 (Before) 连续滑动 2 秒…';
+        await runSideBench('before');
+        await new Promise(r => setTimeout(r, 250));
+        status.textContent = '正在顺序压测 [2/2]：优化后 (After) 连续滑动 2 秒…';
+        await runSideBench('after');
+        status.textContent = '顺序压测完成：在相同桌面/模拟器或真机高刷屏下，可直接在真机打开“单独全屏”页面检验 120 FPS 真实表现。';
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    document.getElementById('run-before').addEventListener('click', async () => {
+      setBusy(true);
+      document.getElementById('bench-status').textContent = '正在单独压测：优化前 (Before)…';
+      try {
+        await runSideBench('before');
+        document.getElementById('bench-status').textContent = '优化前压测完成。';
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    document.getElementById('run-after').addEventListener('click', async () => {
+      setBusy(true);
+      document.getElementById('bench-status').textContent = '正在单独压测：优化后 (After)…';
+      try {
+        await runSideBench('after');
+        document.getElementById('bench-status').textContent = '优化后压测完成。';
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    document.getElementById('toggle-scheme').addEventListener('click', () => {
+      scheme = scheme === 'light' ? 'dark' : 'light';
+      document.documentElement.dataset.scheme = scheme;
+      postBoth({ colorScheme: scheme });
+    });
+
+    document.getElementById('cycle-theme').addEventListener('click', () => {
+      themeIdx = (themeIdx + 1) % themes.length;
+      document.getElementById('cycle-theme').textContent = `切换主题：${themes[themeIdx].label}`;
+      postBoth({ theme: themes[themeIdx].id });
+    });
+
+    document.getElementById('toggle-scroll').addEventListener('click', () => {
+      scrollTop = scrollTop > 40 ? 0 : 140;
+      postBoth({ scrollTop });
+    });
+
+    Object.entries(frames).forEach(([variant, frame]) => {
+      frame.addEventListener('load', () => {
+        if (!ready[variant]) {
+          frame.contentWindow?.postMessage({ type: 'liquid-perf-compare', action: 'ping' }, '*');
+        }
+      });
+    });
+  </script>
+</body>
+</html>

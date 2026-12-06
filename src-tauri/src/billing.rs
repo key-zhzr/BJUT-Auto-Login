@@ -2889,13 +2889,25 @@ pub(crate) async fn fetch_current_remaining_flow_via_lgn(
     compatibility: VpnCompatibility,
     route_context: Option<&PortalRouteContext>,
 ) -> Result<Option<String>, BillingError> {
+    let Some(snapshot) =
+        fetch_current_billing_snapshot_via_lgn(compatibility, route_context).await?
+    else {
+        return Ok(None);
+    };
+    Ok((snapshot.remaining_flow != "--").then_some(snapshot.remaining_flow))
+}
+
+pub(crate) async fn fetch_current_billing_snapshot_via_lgn(
+    compatibility: VpnCompatibility,
+    route_context: Option<&PortalRouteContext>,
+) -> Result<Option<BillingSnapshot>, BillingError> {
     let Some(session) =
         open_current_billing_dashboard_via_lgn(compatibility, route_context).await?
     else {
         return Ok(None);
     };
     let snapshot = parse_dashboard_bounded(&session.dashboard_html, "").await?;
-    Ok((snapshot.remaining_flow != "--").then_some(snapshot.remaining_flow))
+    Ok(Some(snapshot))
 }
 
 pub(crate) async fn discover_current_campus_account(
@@ -3504,6 +3516,14 @@ async fn parse_dashboard_bounded(
     }
 }
 
+fn format_consume_limit(value: f64) -> String {
+    if (value - 999_999.0).abs() < f64::EPSILON {
+        "不限制".to_string()
+    } else {
+        format!("{} 元", compact_decimal(value, 3))
+    }
+}
+
 fn parse_dashboard(html: &str, account: &str) -> BillingSnapshot {
     let user = embedded_user_json(html)
         .and_then(|json| serde_json::from_str::<DashboardUser>(json).ok())
@@ -3551,6 +3571,10 @@ fn parse_dashboard(html: &str, account: &str) -> BillingSnapshot {
             .filter(|value| !value.trim().is_empty()),
         package_detail: service.extend.filter(|value| !value.trim().is_empty()),
         billing_cycle: extract_billing_cycle(html),
+        consume_limit: user.installment_flag.map(format_consume_limit),
+        current_cycle_spend: user
+            .use_money
+            .map(|value| format!("{} 元", compact_decimal(value, 3))),
         updated_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
         login_history: Vec::new(),
         online_sessions: Vec::new(),
@@ -4007,13 +4031,7 @@ fn parse_service_state(
         scheduled_package_id: scheduled_package_id.filter(|_| package_scheduled),
         scheduled_package,
         renewal_monthly_fee_ten_thousandths,
-        consume_limit: user.installment_flag.map(|value| {
-            if (value - 999_999.0).abs() < f64::EPSILON {
-                "不限制".to_string()
-            } else {
-                format!("{} 元", compact_decimal(value, 3))
-            }
-        }),
+        consume_limit: user.installment_flag.map(format_consume_limit),
         current_cycle_spend: user
             .use_money
             .map(|value| format!("{} 元", compact_decimal(value, 3))),
@@ -4799,7 +4817,7 @@ mod tests {
     fn parses_dashboard_without_deserializing_private_fields() {
         let html = r#"
             <script>(function (user) { window.user = user || {}; })({
-              "leftMoney":12.3456,"useFlag":1,
+              "leftMoney":12.3456,"installmentFlag":60,"useMoney":3.5,"useFlag":1,
               "userRealName":"private","userPassword":"private",
               "serviceDefault":{"defaultName":"测试套餐","extend":"套餐说明"}
             });</script>
@@ -4816,6 +4834,8 @@ mod tests {
         assert_eq!(snapshot.used_flow.as_deref(), Some("1024 MB"));
         assert_eq!(snapshot.status.as_deref(), Some("正常"));
         assert_eq!(snapshot.package.as_deref(), Some("测试套餐"));
+        assert_eq!(snapshot.consume_limit.as_deref(), Some("60 元"));
+        assert_eq!(snapshot.current_cycle_spend.as_deref(), Some("3.5 元"));
         assert_eq!(
             snapshot.billing_cycle.as_deref(),
             Some("2026-07-01 至 2026-07-31")

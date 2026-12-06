@@ -32,6 +32,7 @@ Object.defineProperty(window, 'localStorage', { value: {
 } });
 const fixtureOptions = new URL(location.href).searchParams;
 const platform = fixtureOptions.get('platform');
+const trafficScenario = fixtureOptions.get('traffic');
 const routerAvailable = !fixtureOptions.has('no-router');
 const installedBuildTimestamp = 1_794_931_200;
 let updateManifestReads = 0;
@@ -52,7 +53,7 @@ const cfg = { accounts: [
   { user: '25000001', hasPassword: true, isDefault: true, isDisabled: false },
   { user: '25000002', hasPassword: true, isDefault: false, isDisabled: true },
   ...Array.from({length:6}, (_, i) => ({user:`2500000${i+3}`,hasPassword:true,isDefault:false,isDisabled:false})),
-], traffic_monitor_enabled:false, traffic_monitor_scope:'local', auto_login:false, check_interval:15, check_interval_bg:60, wifi_change_detect:true, log_level:'debug', theme:'basic', accent_color:'blue', color_mode:'light', vpn_compatibility:'high', whitelist:[], blacklist:[], network_profiles:[], preferred_interface:'', adaptive_network_checks:true, usage_alerts:false };
+], traffic_monitor_enabled:false, traffic_monitor_scope:'local', auto_login:false, check_interval:15, check_interval_bg:60, wifi_change_detect:true, log_level:'debug', theme:'basic', accent_color:'blue', color_mode:'light', vpn_compatibility:'high', whitelist:[], blacklist:[], network_profiles:[], preferred_interface:'', adaptive_network_checks:true, usage_alerts:false, update_channel:'release', auto_check_updates:true, update_check_interval:'daily', last_update_check_at: fixtureOptions.has('auto-update-due') ? 0 : Math.floor(Date.now() / 1000) };
 function center(account: string) {
   return { account, overview:{account,balance:'23 元',remainingFlow:'18 GB',status:'正常',updatedAt:'测试数据',loginHistory:[],onlineSessions:[],warnings:[]},
     fetchedAt:'2026-09-15',queryStartDate:'2026-08-01',queryEndDate:'2026-09-15',queryYear:'2026',
@@ -95,7 +96,51 @@ const routerTickets = new Map<string,string>();
 const recordTickets = new Map<string, any>();
 const moduleTickets=new Map<string,string>();
 const bundlePolls=new Map<string,number>();
-let savedRouterInfo:any=fixtureOptions.has('saved')?{address:'https://192.0.2.1',username:'root',certificate:'synthetic-pem',allowHttp:false}:null,routerFailures=0;
+let savedRouterInfo:any=fixtureOptions.has('saved')?{address:'https://192.0.2.1',username:'root',certificate:'synthetic-pem',allowHttp:false}:null,routerFailures=0,localTrafficHasHistory=false;
+function trafficFixtureSpec(mode: string | null) {
+  if (mode === 'overage') {
+    return {
+      usedFlow: '50.00 GB',
+      remainingFlow: '90.00 GB',
+      balance: '30.00 元',
+      consumeLimit: '120.00 元',
+      currentCycleSpend: '3.28 元',
+      packageName: '本科生默认套餐',
+      packageDetail: '每月免费赠送40GB流量，超过之后，对超出流量按照费率1元/3GB线性结算费用，当月网费累计达到150元后，不再额外收取费用',
+    };
+  }
+  if (mode === 'capped') {
+    return {
+      usedFlow: '620.00 GB',
+      remainingFlow: '-1',
+      balance: '200.00 元',
+      consumeLimit: '200.00 元',
+      currentCycleSpend: '150.00 元',
+      packageName: '硕士生30元套餐',
+      packageDetail: '每月30元购买240GB流量，超过之后，对超出流量按照费率1元/3GB线性结算费用，当月网费累计达到150元后，不再额外收取费用',
+    };
+  }
+  if (mode === 'unlimited') {
+    return {
+      usedFlow: '880.00 GB',
+      remainingFlow: '-1',
+      balance: '50.00 元',
+      consumeLimit: '200.00 元',
+      currentCycleSpend: '150.00 元',
+      packageName: '教师150元套餐',
+      packageDetail: '每月150元不限量',
+    };
+  }
+  return {
+    usedFlow: '20.00 GB',
+    remainingFlow: '153.75 GB',
+    balance: '30.00 元',
+    consumeLimit: '120.00 元',
+    currentCycleSpend: '10.00 元',
+    packageName: '本科生10元套餐',
+    packageDetail: '每月10元购买80GB流量，超过之后，对超出流量按照费率1元/3GB线性结算费用，当月网费累计达到150元后，不再额外收取费用',
+  };
+}
 function usageFixture(enabled:boolean,scope:string) {
   const at=Math.floor(Date.now()/60000)*60;
   const today=at-(at+28800)%86400;
@@ -104,8 +149,8 @@ function usageFixture(enabled:boolean,scope:string) {
 }
 let routerTrafficEnabled=false,routerTrafficScope='local';
 mockIPC(async (cmd, payload: any = {}) => {
-  if(cmd==='get_usage_report')return usageFixture(cfg.traffic_monitor_enabled,cfg.traffic_monitor_scope);
-  if(cmd==='sync_config'){cfg.traffic_monitor_enabled=payload.config.traffic_monitor_enabled===true;cfg.traffic_monitor_scope=payload.config.traffic_monitor_scope||'local';return;}
+  if(cmd==='get_usage_report')return (cfg.traffic_monitor_enabled||localTrafficHasHistory)?usageFixture(cfg.traffic_monitor_enabled,cfg.traffic_monitor_scope):{enabled:false,scope:cfg.traffic_monitor_scope,accounts:[],history:[],series:[],switches:[]};
+  if(cmd==='sync_config'){cfg.traffic_monitor_enabled=payload.config.traffic_monitor_enabled===true;if(cfg.traffic_monitor_enabled)localTrafficHasHistory=true;cfg.traffic_monitor_scope=payload.config.traffic_monitor_scope||'local';if(typeof payload.config.update_channel==='string')cfg.update_channel=payload.config.update_channel;if(typeof payload.config.auto_check_updates==='boolean')cfg.auto_check_updates=payload.config.auto_check_updates;if(typeof payload.config.update_check_interval==='string')cfg.update_check_interval=payload.config.update_check_interval;if(typeof payload.config.last_update_check_at==='number')cfg.last_update_check_at=payload.config.last_update_check_at;return;}
   if(cmd==='get_usage_history')return [];
   if(cmd==='trace_network')return {target:'192.0.2.1',available:true,timedOut:false,hops:[{index:1,address:'192.0.2.1',detail:'1 192.0.2.1 1 ms'}],output:''};
   if(cmd==='create_diagnostic_bundle')return '测试诊断包：账号和网络标识已脱敏';
@@ -217,7 +262,7 @@ mockIPC(async (cmd, payload: any = {}) => {
   if (cmd === 'get_current_network_state') {
     const nowLocal = new Date();
     const ymd = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
-    return {state:'BjutCampus',loginType:'lgn-wired',ip:'172.26.1.2',ssid:'',bssid:'',timestamp:`${ymd} 12:30:45`};
+    return {state:trafficScenario ? 'Online' : 'BjutCampus',loginType:'lgn-wired',ip:'172.26.1.2',ssid:'',bssid:'',timestamp:`${ymd} 12:30:45`};
   }
   if (cmd === 'get_countdown_status') return {status:'ticking',seconds:15};
   if (cmd === 'get_update_target') return {
@@ -227,6 +272,9 @@ mockIPC(async (cmd, payload: any = {}) => {
     arch: mobileLayout ? 'arm64' : 'x64',
     format: mobileLayout ? 'apk' : platform === 'macos' ? 'dmg' : 'exe',
   };
+  if (cmd === 'begin_update_check') return 1;
+  if (cmd === 'cancel_update_check') return;
+  if (cmd === 'fetch_official_release_tags') return [];
   if (cmd === 'fetch_official_update_manifest') return {
     version: '0.1.6',
     build_timestamp: installedBuildTimestamp + 60 * Math.min(updateManifestReads++, 1),
@@ -244,6 +292,47 @@ mockIPC(async (cmd, payload: any = {}) => {
     return typeof (window as any).__MOCK_CLIPBOARD__ === 'string'
       ? (window as any).__MOCK_CLIPBOARD__
       : '';
+  }
+  if (cmd === 'get_user_info') {
+    if (!trafficScenario) return null;
+    const spec = trafficFixtureSpec(trafficScenario);
+    return {
+      account: '25000001',
+      balance: spec.balance,
+      flow: '读取中…',
+      flowPending: true,
+      source: 'portal',
+      updatedAt: '刚刚',
+      loginHistory: [],
+      onlineSessions: [],
+      billingWarnings: [],
+    };
+  }
+  if (cmd === 'get_dashboard_billing_snapshot') {
+    if (!trafficScenario) return null;
+    const spec = trafficFixtureSpec(trafficScenario);
+    return {
+      account: '25000001',
+      balance: spec.balance,
+      remainingFlow: spec.remainingFlow,
+      usedFlow: spec.usedFlow,
+      status: '正常',
+      statusReason: null,
+      package: spec.packageName,
+      packageDetail: spec.packageDetail,
+      billingCycle: '2026-12',
+      consumeLimit: spec.consumeLimit,
+      currentCycleSpend: spec.currentCycleSpend,
+      updatedAt: '刚刚',
+      loginHistory: [],
+      onlineSessions: [],
+      offlineTip: null,
+      mauthEnabled: false,
+      warnings: [],
+    };
+  }
+  if (cmd === 'get_remaining_flow') {
+    return trafficScenario ? trafficFixtureSpec(trafficScenario).remainingFlow : null;
   }
   if (['get_network_events','get_account_health','get_recoverable_recharges'].includes(cmd)) return [];
   if (cmd === 'plugin:window|is_visible' || cmd === 'plugin:window|is_focused') return true;

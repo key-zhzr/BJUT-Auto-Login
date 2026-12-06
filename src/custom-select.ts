@@ -110,6 +110,7 @@ export class CustomSelect {
   private wheelBounceTimer: number | null = null;
   private triggerHoldTimer: number | null = null;
   private ignoreTriggerClickUntil = 0;
+  private carriedPressActive = false;
   private openedInBasic = false;
   private hasPaintedValue = false;
   private scrollPositions = new WeakMap<Element, {top: number; left: number}>();
@@ -257,12 +258,16 @@ export class CustomSelect {
     style.bottom = '';
     style.left = '';
     style.width = '';
+    style.maxWidth = '';
+    style.minWidth = '';
     style.maxHeight = '';
     style.overflowY = '';
     style.touchAction = '';
     style.removeProperty('--menu-pad-right-rest');
     style.removeProperty('--menu-pad-right-morph');
     this.isScrollableList = false;
+    this.carriedPressActive = false;
+    document.body.classList.remove('is-select-carried');
     this.layoutMetrics = null;
     this.openedInBasic = false;
   }
@@ -277,13 +282,30 @@ export class CustomSelect {
     const isBasic = isBasicTheme();
 
     if (isBasic) {
-      const pad = 8;
+      const isAndroid = document.body.classList.contains('is-android');
+      const pad = isAndroid ? 12 : 8;
       const minTop = top + pad;
       const maxBottom = bottom - pad;
       const available = Math.max(0, maxBottom - minTop);
       if (available < 24) return false;
 
-      const isAndroid = document.body.classList.contains('is-android');
+      // Resolve target menu width BEFORE measuring vertical scrollHeight so wrapped
+      // options (e.g. VPN compatibility, Notification mode) never clip on first open.
+      const maxWidth = Math.max(160, width - pad * 2);
+      const minWidth = Math.min(trigger.width, maxWidth);
+      style.maxHeight = '';
+      style.overflowY = 'hidden';
+      style.width = 'max-content';
+      style.minWidth = '0px';
+      style.maxWidth = `${Math.round(maxWidth)}px`;
+      const rawNaturalW = Math.ceil(this.optionsContainer.getBoundingClientRect().width);
+      style.minWidth = `${Math.round(minWidth)}px`;
+      const naturalW = rawNaturalW + (this.optionsContainer.querySelector('.custom-option:not(.selected)') ? 18 : 4);
+      const menuWidth = Math.round(clamp(Math.max(trigger.width, naturalW), minWidth, maxWidth));
+      style.width = `${menuWidth}px`;
+      style.minWidth = '';
+      style.maxWidth = `${Math.round(maxWidth)}px`;
+
       const itemH = this.allOptions[0]?.offsetHeight || (isAndroid ? 44 : 40);
       const optionCount = this.optionsContainer.children.length || this.allOptions.length;
       const cs = getComputedStyle(this.optionsContainer);
@@ -304,9 +326,9 @@ export class CustomSelect {
       style.overflowY = isScrollable ? 'auto' : 'hidden';
       this.optionsContainer.classList.toggle('is-scrollable', isScrollable);
 
-      const maxWidth = Math.max(120, width - pad * 2);
-      const menuWidth = Math.min(trigger.width, maxWidth);
-      const menuLeft = Math.round(clamp(trigger.left, left + pad, Math.max(left + pad, right - pad - menuWidth)));
+      const alignEnd = trigger.left + trigger.width / 2 > left + width / 2;
+      const desiredLeft = alignEnd ? trigger.right - menuWidth : trigger.left;
+      const menuLeft = Math.round(clamp(desiredLeft, left + pad, Math.max(left + pad, right - pad - menuWidth)));
       const triggerCenterY = trigger.top + trigger.height / 2;
       const maxTop = Math.max(minTop, maxBottom - menuH);
       const menuTop = Math.round(clamp(triggerCenterY - menuH / 2, minTop, maxTop));
@@ -316,12 +338,10 @@ export class CustomSelect {
       this.element.classList.add('covers-anchor');
       if (popover) {
         style.left = `${menuLeft}px`;
-        style.width = `${menuWidth}px`;
         style.top = `${menuTop}px`;
         style.bottom = 'auto';
       } else {
         style.left = `${Math.round(menuLeft - trigger.left)}px`;
-        style.width = `${menuWidth}px`;
         style.top = `${Math.round(menuTop - trigger.top)}px`;
         style.bottom = 'auto';
       }
@@ -362,6 +382,21 @@ export class CustomSelect {
     style.removeProperty('--menu-pad-right-rest');
     style.removeProperty('--menu-pad-right-morph');
     this.isScrollableList = false;
+    const isAndroid = document.body.classList.contains('is-android');
+    const pad = isAndroid ? 12 : 4;
+    const maxWidth = Math.max(160, width - pad * 2);
+    const minWidth = Math.min(trigger.width, maxWidth);
+    style.maxHeight = '';
+    style.width = 'max-content';
+    style.minWidth = '0px';
+    style.maxWidth = `${Math.round(maxWidth)}px`;
+    const naturalW = Math.ceil(this.optionsContainer.getBoundingClientRect().width) + 4;
+    style.minWidth = `${Math.round(minWidth)}px`;
+    const menuWidth = Math.round(clamp(Math.max(trigger.width, naturalW), minWidth, maxWidth));
+    style.width = `${menuWidth}px`;
+    style.minWidth = '';
+    style.maxWidth = `${Math.round(maxWidth)}px`;
+
     const maxMenuHeight = 220;
     const below = Math.max(0, bottom - trigger.bottom - 12);
     const above = Math.max(0, trigger.top - top - 12);
@@ -374,10 +409,10 @@ export class CustomSelect {
     style.maxHeight = `${effectiveMaxH}px`;
     this.optionsContainer.classList.toggle('is-scrollable', this.optionsContainer.scrollHeight > effectiveMaxH + 1);
     if (this.usePopover()) {
-      const menuWidth = Math.min(trigger.width, width);
       const gap = document.documentElement.dataset.theme === 'apple27' ? 6 : document.documentElement.dataset.theme === 'winui' ? 4 : 5;
-      style.left = `${Math.max(left, Math.min(trigger.left, right - menuWidth))}px`;
-      style.width = `${menuWidth}px`;
+      const alignEnd = trigger.left + trigger.width / 2 > left + width / 2;
+      const desiredLeft = alignEnd ? trigger.right - menuWidth : trigger.left;
+      style.left = `${Math.round(clamp(desiredLeft, left + pad, Math.max(left + pad, right - pad - menuWidth)))}px`;
       style.top = opensUp ? 'auto' : `${trigger.bottom + gap}px`;
       style.bottom = opensUp ? `${window.innerHeight - trigger.top + gap}px` : 'auto';
     }
@@ -397,10 +432,11 @@ export class CustomSelect {
     this.element.classList.remove('is-trigger-hidden');
 
     const isAndroid = document.body.classList.contains('is-android');
+    const centerDeltaX = (m.triggerLeft + m.triggerWidth / 2) - (m.cardLeft + m.cardWidth / 2);
     const startTop = fromState ? fromState.top : m.triggerTop;
     const startH = fromState ? fromState.height : m.triggerHeight;
-    const startSX = fromState ? fromState.scaleX : 0.96;
-    const startDX = fromState ? fromState.offsetX : 0;
+    const startSX = fromState ? fromState.scaleX : clamp(m.triggerWidth / Math.max(1, m.cardWidth), 0.55, 0.96);
+    const startDX = fromState ? fromState.offsetX : centerDeltaX;
     const startCenterY = startTop + startH / 2;
     const maxCapR = Math.min(m.cardHeight / 2, Math.max(22, Math.min(m.cardWidth * 0.16, 44)));
     const startReveal = fromState ? fromState.reveal : 0;
@@ -545,6 +581,10 @@ export class CustomSelect {
     const initPageTx = m.usePopover && triggerPage ? readTransformTranslate(triggerPage).x : 0;
     const initBounceTy = m.usePopover && bounceAnchor ? readTransformTranslate(bounceAnchor).y : 0;
 
+    const endCenterOffsetX = (m.triggerLeft + m.triggerWidth / 2) - (m.cardLeft + m.cardWidth / 2);
+    const endScaleX = m.cardWidth > m.triggerWidth + 4
+      ? clamp(m.triggerWidth / Math.max(1, m.cardWidth), 0.55, 1)
+      : 1;
     const startOffsetX = interrupted ? interrupted.offsetX : elasticOffsetX;
     const startTop = interrupted ? interrupted.top : m.cardTop + elasticOffsetY;
     const startH = interrupted ? interrupted.height : m.cardHeight;
@@ -590,10 +630,10 @@ export class CustomSelect {
       const curH = Math.max(m.triggerHeight, lerp(startH, m.triggerHeight, clamped));
       const curCenterY = lerp(startCenterY, triggerCenterY, clamped) + away * dip;
       const curTop = curCenterY - curH / 2;
-      const dx = sinceCloseDx + lerp(startOffsetX, preCloseDx, clamped);
+      const dx = sinceCloseDx + lerp(startOffsetX, preCloseDx + endCenterOffsetX, clamped);
       const followDy = sinceCloseDy + lerp(0, preCloseDy, clamped);
       const dy = curTop - m.cardTop + followDy;
-      const sx = lerp(startSX, 1, clamped);
+      const sx = lerp(startSX, endScaleX, clamped);
 
       const pillPeak = Math.min(curH / 2, 34);
       const curRadius = clamp(
@@ -602,9 +642,9 @@ export class CustomSelect {
         curH / 2,
       );
 
-      // Options blur and fade within the first 100ms (_dropletContentOut = 0.1).
-      const outT = clamp(elapsedSec / 0.1, 0, 1);
-      const reveal = outT >= 1 ? 0 : startReveal * (1 - Math.pow(outT, 0.75));
+      // Sync option shrink/fade with card contraction so inner labels don't vanish early.
+      const outT = clamp(elapsedSec / 0.22, 0, 1);
+      const reveal = outT >= 1 ? 0 : startReveal * (1 - Math.pow(outT, 1.35));
       const revealStr = reveal.toFixed(3);
       const shiftY = -Math.max(0, m.cardHeight - curH) * 0.34;
       const shiftStr = `${shiftY.toFixed(1)}px`;
@@ -620,9 +660,9 @@ export class CustomSelect {
       this.trigger.style.transform = lift > 0.1 ? `translate3d(0, ${(-away * lift).toFixed(2)}px, 0)` : '';
       this.trigger.style.pointerEvents = '';
 
-      // Glass droplet dissolves smoothly after wrapping back onto trigger (+240ms -> +420ms)
+      // Glass droplet dissolves smoothly alongside contraction (+140ms -> +340ms)
       // and fades cleanly if page scroll carries the trigger behind headers/docks.
-      const absorbedT = clamp((elapsedSec - 0.24) / 0.18, 0, 1);
+      const absorbedT = clamp((elapsedSec - 0.14) / 0.20, 0, 1);
       let glassOpacity = 1 - absorbedT * absorbedT * (3 - 2 * absorbedT);
       if (m.usePopover && Math.abs(sinceCloseDy) > 1) {
         const liveCenterY = m.cardTop + dy + curH / 2;
@@ -983,57 +1023,91 @@ export class CustomSelect {
       if (this.element.classList.contains('open')) this.close(); else this.open();
     });
 
-    // FlClash carried press: mouse opens immediately on pointerdown; touch opens after a 140ms hold
-    // unless scrolled (> 8px), then tracks sliding over options until release.
+    // FlClash carried press: mouse opens immediately on pointerdown (requiring deliberate drag/hold
+    // so accidental jitter during a normal click never picks an option); touch opens after a 140ms
+    // hold unless scrolled (> 8px), then locks page scrolling and tracks sliding over options.
     this.trigger.addEventListener('pointerdown', event => {
       if (!isBasicTheme() || this.disabled || !event.isPrimary) return;
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       if (this.element.classList.contains('open')) return;
 
       const pointerId = event.pointerId;
+      const isMouse = event.pointerType === 'mouse';
+      const downTime = performance.now();
       const startX = event.clientX;
       const startY = event.clientY;
       let prevY = startY;
       let activeCarried = false;
       let moved = false;
+      let maxDist = 0;
+
+      const hitOptionAt = (x: number, y: number): HTMLElement | null => {
+        const hit = document.elementFromPoint(x, y)?.closest<HTMLElement>('.custom-option');
+        return hit && this.optionsContainer.contains(hit) && hit.getAttribute('aria-disabled') !== 'true' ? hit : null;
+      };
 
       const startCarriedSession = () => {
         activeCarried = true;
+        this.carriedPressActive = true;
+        document.body.classList.add('is-select-carried');
         this.elasticAnchorY = null;
         this.elasticBoundaryMode = null;
         this.ignoreTriggerClickUntil = performance.now() + 500;
         this.trigger.focus({ preventScroll: true });
         if (!this.element.classList.contains('open')) this.open(false);
+        this.optionsContainer.style.touchAction = 'none';
+      };
+
+      const applySlideSample = (clientX: number, clientY: number) => {
+        const dist = Math.hypot(clientX - startX, clientY - startY);
+        if (dist > maxDist) maxDist = dist;
+        const stepDy = clientY - prevY;
+        prevY = clientY;
+        const elapsed = performance.now() - downTime;
+        const slop = isMouse ? (elapsed < 160 ? 22 : 14) : 8;
+        if (!moved) {
+          if (dist <= slop) return;
+          moved = true;
+        }
+        if (!this.element.classList.contains('open')) return;
+        if (this.isScrollableList) {
+          const rect = this.optionsContainer.getBoundingClientRect();
+          if (clientY < rect.top + 32) {
+            this.optionsContainer.scrollTop = Math.max(0, this.optionsContainer.scrollTop - 8);
+          } else if (clientY > rect.bottom - 32) {
+            this.optionsContainer.scrollTop += 8;
+          }
+        }
+        this.setPressHover(hitOptionAt(clientX, clientY));
+        this.updateElasticFromPointer(clientX, clientY, startX, startY, stepDy);
       };
 
       const onWindowMove = (moveEv: PointerEvent) => {
         if (moveEv.pointerId !== pointerId) return;
         const dist = Math.hypot(moveEv.clientX - startX, moveEv.clientY - startY);
-        const stepDy = moveEv.clientY - prevY;
-        prevY = moveEv.clientY;
+        if (dist > maxDist) maxDist = dist;
         if (!activeCarried) {
           if (dist > 8) cleanupWindow();
           return;
         }
-        if (!moved) {
-          if (dist <= 6) return;
-          moved = true;
-        }
-        if (!this.element.classList.contains('open')) return;
-        const hit = document.elementFromPoint(moveEv.clientX, moveEv.clientY)?.closest<HTMLElement>('.custom-option');
-        const hovered = hit && this.optionsContainer.contains(hit) && hit.getAttribute('aria-disabled') !== 'true' ? hit : null;
-        this.setPressHover(hovered);
-        this.updateElasticFromPointer(moveEv.clientX, moveEv.clientY, startX, startY, stepDy);
+        if (!isMouse) return; // Touch slides are handled in capture-phase touchmove so overscroll never steals.
+        applySlideSample(moveEv.clientX, moveEv.clientY);
       };
 
-      const onWindowEnd = (endEv: PointerEvent) => {
-        if (endEv.pointerId !== pointerId) return;
-        const shouldCommit = activeCarried && moved && endEv.type === 'pointerup';
+      const finishCarried = (commit: boolean) => {
+        const elapsed = performance.now() - downTime;
+        const mouseIntentionalDrag = !isMouse || ((elapsed >= 220 && maxDist >= 14) || maxDist >= 22);
+        const shouldCommit = activeCarried && moved && commit && mouseIntentionalDrag;
         const picked = shouldCommit ? this.pressHoveredOption : null;
         cleanupWindow();
         if (activeCarried) {
           this.ignoreTriggerClickUntil = performance.now() + 180;
-          if (this.element.classList.contains('open')) this.springElasticBack();
+          if (this.element.classList.contains('open')) {
+            if (isMouse || !picked) {
+              this.optionsContainer.style.touchAction = this.isScrollableList ? 'pan-y' : 'none';
+            }
+            this.springElasticBack();
+          }
         }
         if (picked) {
           ignoreOptionClickUntil = performance.now() + 350;
@@ -1041,22 +1115,66 @@ export class CustomSelect {
         }
       };
 
+      const onWindowEnd = (endEv: PointerEvent) => {
+        if (endEv.pointerId !== pointerId) return;
+        // On touch, Chromium may fire pointercancel when touch-action was evaluated before hold;
+        // keep the capture-phase touch listeners in charge once carried press is active.
+        if (!isMouse && activeCarried) return;
+        finishCarried(endEv.type === 'pointerup');
+      };
+
+      const onCaptureTouchMove = (touchEv: TouchEvent) => {
+        if (isMouse || touchEv.touches.length === 0) return;
+        const touch = touchEv.touches[0];
+        const dist = Math.hypot(touch.clientX - startX, touch.clientY - startY);
+        if (!activeCarried) {
+          if (dist > 8) cleanupWindow();
+          return;
+        }
+        if (touchEv.cancelable) touchEv.preventDefault();
+        touchEv.stopImmediatePropagation();
+        applySlideSample(touch.clientX, touch.clientY);
+      };
+
+      const onCaptureTouchEnd = (touchEv: TouchEvent) => {
+        if (isMouse) return;
+        if (!activeCarried) {
+          if (touchEv.touches.length === 0) cleanupWindow();
+          return;
+        }
+        if (touchEv.touches.length > 0) return;
+        if (moved && touchEv.cancelable) touchEv.preventDefault();
+        finishCarried(touchEv.type === 'touchend');
+      };
+
       const cleanupWindow = () => {
         if (this.triggerHoldTimer !== null) {
           window.clearTimeout(this.triggerHoldTimer);
           this.triggerHoldTimer = null;
         }
+        this.carriedPressActive = false;
+        document.body.classList.remove('is-select-carried');
         window.removeEventListener('pointermove', onWindowMove);
         window.removeEventListener('pointerup', onWindowEnd);
         window.removeEventListener('pointercancel', onWindowEnd);
+        if (!isMouse) {
+          window.removeEventListener('touchmove', onCaptureTouchMove, true);
+          window.removeEventListener('touchend', onCaptureTouchEnd, true);
+          window.removeEventListener('touchcancel', onCaptureTouchEnd, true);
+        }
         this.setPressHover(null);
       };
 
       window.addEventListener('pointermove', onWindowMove);
       window.addEventListener('pointerup', onWindowEnd);
       window.addEventListener('pointercancel', onWindowEnd);
+      if (!isMouse) {
+        window.addEventListener('touchmove', onCaptureTouchMove, { capture: true, passive: false });
+        window.addEventListener('touchend', onCaptureTouchEnd, { capture: true });
+        window.addEventListener('touchcancel', onCaptureTouchEnd, { capture: true });
+      }
 
-      if (event.pointerType === 'mouse') {
+      if (isMouse) {
         startCarriedSession();
       } else {
         this.triggerHoldTimer = window.setTimeout(() => {
@@ -1127,7 +1245,8 @@ export class CustomSelect {
       }
       const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('.custom-option');
       const hovered = hit && this.optionsContainer.contains(hit) && hit.getAttribute('aria-disabled') !== 'true' ? hit : null;
-      if (hovered && hovered !== pressDownOption) pressSlid = true;
+      const dist = Math.hypot(event.clientX - pressStartX, event.clientY - pressStartY);
+      if (hovered && hovered !== pressDownOption && dist > 6) pressSlid = true;
       this.setPressHover(hovered);
     };
     const clearPressTracking = () => {
@@ -1337,12 +1456,12 @@ export class CustomSelect {
       window.visualViewport?.addEventListener('scroll', schedulePlacement);
       document.addEventListener('scroll', event => {
         const current = CustomSelect.openInstance;
-        if (current && event.target instanceof Element && !current.optionsContainer.contains(event.target)
+        if (current && !current.carriedPressActive && event.target instanceof Element && !current.optionsContainer.contains(event.target)
           && event.target.contains(current.element)) {
           const before = current.scrollPositions.get(event.target);
           // Focusing a trigger can queue a scroll event before it opens. Its
           // offset is already captured above; it must not close the new menu.
-          if (!before || Math.abs(before.top-event.target.scrollTop) > .5 || Math.abs(before.left-event.target.scrollLeft) > .5) current.close();
+          if (!before || Math.abs(before.top-event.target.scrollTop) > 2 || Math.abs(before.left-event.target.scrollLeft) > 2) current.close();
         }
       }, {capture:true,passive:true});
       CustomSelect.outsideHandlerInstalled = true;

@@ -145,7 +145,9 @@ export class RouterUsageReader {
         const summary = await request({part: 'summary', start: at, end: at, resolution: 86400, monthly: false});
         if (!active()) return null;
         requireUsageReport(summary);
-        if (!summary.enabled) {
+        const hasHistory = summary.accounts.length > 0 || summary.history.length > 0
+            || summary.series.length > 0 || (summary.switches?.length ?? 0) > 0;
+        if (!summary.enabled && !hasHistory) {
             this.clear();
             return summary;
         }
@@ -166,7 +168,7 @@ export class RouterUsageReader {
                 return right ? left.concat(right) : null;
             }
             requireUsageReport(page);
-            if (!page.enabled || page.scope !== summary.scope) return null;
+            if (page.enabled !== summary.enabled || page.scope !== summary.scope) return null;
             if (compact && (page.part !== 'compact' || typeof page.timeline?.rows !== 'string'
                 || page.timeline.resolution !== window.resolution || !Number.isSafeInteger(page.timeline.base)
                 || !Array.isArray(page.timeline.channels))) throw new Error('路由器返回的流量分段不完整');

@@ -162,7 +162,9 @@ export class UsageChart {
         this.plot.onblur = () => this.hidePoint();
         this.plot.addEventListener('wheel', event => {
             const last = this.chart.times.length - 1;
-            if (!this.data.enabled || last < 2 || event.deltaY === 0) return;
+            const hasHistory = this.data.accounts.length > 0 || this.data.history.length > 0
+                || this.data.series.length > 0 || (this.data.switches?.length ?? 0) > 0;
+            if ((!this.data.enabled && !hasHistory) || last < 2 || event.deltaY === 0) return;
             event.preventDefault();
             const bounds = this.plot.getBoundingClientRect();
             const ratio = this.plotRatio(event.clientX, bounds);
@@ -239,7 +241,14 @@ export class UsageChart {
     update(data: UsageReport, message = '') {
         const scoped = normalizeUsageReport(data);
         const next = {...scoped, enabled: data.enabled === true, scope: data.scope === 'all' ? 'all' as const : 'local' as const, accounts: scoped.accounts, history: scoped.history, series: scoped.series};
-        this.status.textContent = message || (next.enabled ? `计费下载量 · 每分钟更新 · 采集${next.scope === 'local' ? this.scopeLocal.textContent : '全部在线设备'}` : '流量统计未开启，可手动开启。');
+        const hasHistory = data.accounts.length > 0 || data.history.length > 0
+            || data.series.length > 0 || (data.switches?.length ?? 0) > 0;
+        const canView = next.enabled || hasHistory;
+        this.status.textContent = message || (next.enabled
+            ? `计费下载量 · 每分钟更新 · 采集${next.scope === 'local' ? this.scopeLocal.textContent : '全部在线设备'}`
+            : hasHistory
+                ? `统计已暂停 · 正在查看已有历史数据（原采集${next.scope === 'local' ? this.scopeLocal.textContent : '全部在线设备'}）`
+                : '流量统计未开启，可手动开启。');
         const calendarStart = this.calendarRange ? this.selectedWindow().start : null;
         const stamp = JSON.stringify([next.enabled, next.scope, next.accounts, next.history, next.switches, message, calendarStart]);
         if (stamp === this.stamp && next.series.length === this.data.series.length &&
@@ -247,11 +256,11 @@ export class UsageChart {
         this.stamp = stamp; this.data = next;
         this.enabled.textContent = next.enabled ? '暂停统计' : '开启统计'; this.enabled.setAttribute('aria-pressed', String(next.enabled));
         this.resize(this.root, () => {
-        this.content.hidden = !next.enabled;
+        this.content.hidden = !canView;
         for (const [button, scope] of [[this.scopeLocal, 'local'], [this.scopeAll, 'all']] as const) {
             button.setAttribute('aria-pressed', String(this.viewScope === scope));
         }
-        if (!next.enabled) {this.clearZoom(); return;}
+        if (!canView) {this.clearZoom(); return;}
         const accounts = [...new Set([...next.accounts.map(item => item.account), ...next.series.map(item => item.account)])].sort();
         const accountStamp = JSON.stringify(accounts);
         if (accountStamp !== this.accountStamp) {

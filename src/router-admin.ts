@@ -251,17 +251,18 @@ export class RouterAdmin {
     const modal=element('div','','modal-overlay hidden');modal.id='router-admin-editor';
     const panel=element('div','','modal-content glass-card router-admin-modal');panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label',title);
     const form=document.createElement('form');form.className='router-connect-form';
+    const scrollBody=document.createElement('div');scrollBody.className='modal-scroll-body';
     const message=element('p','','error');message.setAttribute('role','status');
-    const tools=element('div','','modal-actions');const cancel=action('取消',()=>this.closeEditor(),'btn btn-secondary');const save=document.createElement('button');save.type='submit';save.className='btn btn-primary';save.textContent='保存';tools.append(cancel,save);
-    panel.append(element('h3',title),form);form.append(message,tools);modal.append(panel);document.body.append(modal);this.editor=modal;
+    const tools=element('div','','modal-actions');const cancel=action('取消',()=>this.closeEditor(),'btn btn-secondary');cancel.setAttribute('data-cancel','');const save=document.createElement('button');save.type='submit';save.className='btn btn-primary';save.textContent='保存';tools.append(cancel,save);
+    scrollBody.append(message);panel.append(element('h3',title),form);form.append(scrollBody,tools);modal.append(panel);document.body.append(modal);this.editor=modal;
     modal.addEventListener('keydown',event=>{if(event.key==='Escape'){event.stopPropagation();this.closeEditor();}});
     requestAnimationFrame(()=>modal.classList.remove('hidden'));
-    return {form,message,save,fields:message,modal};
+    return {form,scrollBody,message,save,fields:message,modal};
   }
   private editAccount(account?:RouterAccount) {
     if(!this.supports('account_manage'))return;
     const editor=this.createEditor(account?'编辑路由账号':'添加路由账号');
-    const body=element('div','','router-editor-grid');editor.form.insertBefore(body,editor.fields);
+    const body=element('div','','router-editor-grid');editor.scrollBody.insertBefore(body,editor.fields);
     const user=field(body,{key:'username',label:'账号'},account?.user || '');
     const label=element('label',account?'新密码（留空保留原密码）':'密码');const password=document.createElement('input');password.type='password';password.autocomplete='new-password';password.required=!account;label.append(password);body.append(label);
     const enabled=field(body,{key:'enabled',label:'参与自动登录',flag:true},String(account?.enabled ?? 1));
@@ -292,7 +293,7 @@ export class RouterAdmin {
   }
   private editUplink(uplink?:Record<string,string>) {
     const editor=this.createEditor(uplink?'编辑路由上游':'添加路由上游');
-    const body=element('div','','router-editor-grid');editor.form.insertBefore(body,editor.fields);
+    const body=element('div','','router-editor-grid');editor.scrollBody.insertBefore(body,editor.fields);
     const defs:Field[]=[{key:'enabled',label:'启用上游',flag:true,default:'1'}, {key:'network',label:'上游网络接口'}, {key:'network6',label:'IPv6 接口（留空跟随）'}, {key:'device',label:'IPv4 设备（可选）'}, {key:'device6',label:'IPv6 设备（可选）'}, {key:'source4',label:'IPv4 地址（可选）'}, {key:'source6',label:'IPv6 地址（可选）'}, {key:'transport',label:'上游类型',choices:transport,default:'auto'}, {key:'login_type',label:'认证方式',choices:protocols,default:'auto'}, {key:'expected_ssid',label:'指定 Wi-Fi 名称'}, {key:'expected_bssid',label:'指定 Wi-Fi 地址'}];
     if(this.supports('auth_stack'))defs.push({key:'auth_stack',label:'认证地址族',choices:[['','跟随服务设置'],...authStacks]});
     const controls=new Map(defs.map(def=>[def.key,field(body,def,uplink?.[def.key] || def.default || '')]));

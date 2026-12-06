@@ -940,7 +940,7 @@
 
   :root[data-theme="winui"] body:not(.is-desktop) main,
   :root[data-theme="winui"] body:not(.is-desktop).billing-center-active main {
-    padding-bottom: calc(5.2rem + var(--safe-bottom));
+    padding-bottom: calc(6.2rem + var(--safe-bottom));
   }
 }
 
@@ -1347,6 +1347,7 @@
 
 :root[data-theme="winui"] .modal-content {
   --win-modal-pad: 24px;
+  --modal-pad-x: 24px;
   padding: var(--win-modal-pad);
   border: 1px solid var(--win-surface-stroke-flyout, var(--win-control-stroke-rest));
   border-radius: var(--win-radius-overlay);
@@ -1367,7 +1368,7 @@
 
 :root[data-theme="winui"] .modal-actions {
   gap: var(--win-space-2);
-  margin-top: var(--win-space-6);
+  margin-top: var(--win-space-4);
 }
 
 :root[data-theme="winui"] :is(
@@ -1377,7 +1378,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--win-space-2);
-  margin: var(--win-space-6) calc(var(--win-modal-pad) * -1) calc(var(--win-modal-pad) * -1);
+  margin: var(--win-space-4) calc(var(--win-modal-pad) * -1) calc(var(--win-modal-pad) * -1);
   padding: var(--win-space-4) var(--win-modal-pad);
   border-top: 1px solid var(--win-divider-stroke);
   border-radius: 0 0 calc(var(--win-radius-overlay) - 1px) calc(var(--win-radius-overlay) - 1px);
@@ -1392,9 +1393,35 @@
   min-width: 96px;
 }
 
+@media (max-width: 540px) {
+  :root[data-theme="winui"] #update-modal #update-modal-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+    gap: var(--win-space-2);
+  }
+
+  :root[data-theme="winui"] #update-modal #update-modal-actions > .btn,
+  :root[data-theme="winui"] #update-modal #update-download-controls > .btn {
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 44px;
+    padding: 8px 12px;
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+  }
+
+  :root[data-theme="winui"] #update-modal #btn-update-confirm {
+    grid-column: 1 / -1;
+  }
+}
+
 @media (max-width: 480px) {
   :root[data-theme="winui"] .modal-content {
     --win-modal-pad: 18px;
+    --modal-pad-x: 18px;
   }
 }
 
@@ -1618,7 +1645,7 @@
 
 @media (max-width: 768px) {
   :root[data-theme="winui"] body:not(.is-desktop).billing-center-active main {
-    padding-bottom: calc(5.2rem + var(--safe-bottom));
+    padding-bottom: calc(6.2rem + var(--safe-bottom));
   }
 
   :root[data-theme="winui"] body:not(.is-desktop).billing-center-active #nav {
@@ -1968,4 +1995,14 @@
   min-height: 40px;
   padding: 0;
   border-radius: 999px;
+}
+
+:root[data-theme="winui"] :is(.page-circle-btn, .btn.page-circle-btn, .btn-primary.page-circle-btn)[hidden] {
+  display: none !important;
+}
+
+:root[data-theme="winui"] .dashboard-addable-item {
+  background: var(--win-card-fill);
+  border: 1px solid var(--win-card-stroke);
+  border-radius: var(--win-radius-control);
 }

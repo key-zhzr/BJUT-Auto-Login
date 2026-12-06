@@ -26,6 +26,47 @@ export interface ReleaseLoadResult {
   warning?: string;
 }
 
+export class UpdateCheckCancelledError extends Error {
+  constructor(message = '已取消检查更新') {
+    super(message);
+    this.name = 'UpdateCheckCancelledError';
+  }
+}
+
+export function isUpdateCheckCancelledError(error: unknown): boolean {
+  if (error instanceof UpdateCheckCancelledError) return true;
+  if (error && typeof error === 'object' && (error as { name?: string }).name === 'AbortError') return true;
+  const text = String(error ?? '');
+  return text.includes('UPDATE_CHECK_CANCELLED') || text.includes('已取消检查更新');
+}
+
+function throwIfUpdateCheckCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new UpdateCheckCancelledError();
+  }
+}
+
+async function awaitWithCancel<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  throwIfUpdateCheckCancelled(signal);
+  if (!signal) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(new UpdateCheckCancelledError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      value => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      err => {
+        signal.removeEventListener('abort', onAbort);
+        reject(isUpdateCheckCancelledError(err) ? new UpdateCheckCancelledError() : err);
+      },
+    );
+  });
+}
+
 function isReleaseAsset(value: unknown): value is GitHubReleaseAsset {
   if (!value || typeof value !== 'object') return false;
   const candidate = value as Partial<GitHubReleaseAsset>;
@@ -94,37 +135,67 @@ export async function loadGitHubReleases(
     fetchImpl?: typeof fetch;
     storage?: StorageLike | null;
     now?: number;
+    signal?: AbortSignal;
+    timeoutMs?: number;
   } = {},
 ): Promise<ReleaseLoadResult> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const storage = options.storage === undefined ? defaultStorage() : options.storage;
   const now = options.now ?? Date.now();
+  throwIfUpdateCheckCancelled(options.signal);
   const cache = readCache(storage);
   if (cache && now - cache.fetchedAt <= RELEASES_CACHE_TTL_MS) {
     return { releases: cache.releases.slice(0, limit), source: 'cache' };
   }
 
   let failure = '';
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timedOut = false;
+  const timeoutMs = options.timeoutMs ?? 15000;
+  const onParentAbort = () => {
+    controller?.abort(new UpdateCheckCancelledError());
+  };
+  options.signal?.addEventListener('abort', onParentAbort, { once: true });
+  const timeoutId = controller && timeoutMs > 0
+    ? setTimeout(() => {
+      timedOut = true;
+      controller.abort(new Error(`GitHub Release 请求超时 (${timeoutMs}ms)`));
+    }, timeoutMs)
+    : null;
   try {
-    const response = await fetchImpl(`${RELEASES_API}?per_page=${Math.min(Math.max(limit, 1), 100)}`, {
+    const init: RequestInit = {
       headers: {
         Accept: 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
       },
-    });
+    };
+    if (controller) init.signal = controller.signal;
+    const response = await awaitWithCancel(
+      fetchImpl(`${RELEASES_API}?per_page=${Math.min(Math.max(limit, 1), 100)}`, init),
+      options.signal,
+    );
+    throwIfUpdateCheckCancelled(options.signal);
     if (!response.ok) {
       failure = rateLimitMessage(response);
     } else {
-      const parsed = await response.json() as unknown;
+      const parsed = await awaitWithCancel(response.json() as Promise<unknown>, options.signal);
+      throwIfUpdateCheckCancelled(options.signal);
       const releases = Array.isArray(parsed) ? parsed.filter(isRelease) : [];
       if (releases.length === 0) throw new Error('GitHub Release 列表格式异常');
       writeCache(storage, { fetchedAt: now, releases });
       return { releases: releases.slice(0, limit), source: 'api' };
     }
   } catch (error) {
-    failure ||= String(error);
+    if (isUpdateCheckCancelledError(error) || options.signal?.aborted) {
+      throw new UpdateCheckCancelledError();
+    }
+    failure ||= timedOut ? '连接 GitHub 超时' : String(error);
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+    options.signal?.removeEventListener('abort', onParentAbort);
   }
 
+  throwIfUpdateCheckCancelled(options.signal);
   if (cache) {
     return {
       releases: cache.releases.slice(0, limit),
@@ -242,16 +313,19 @@ export async function selectCompatibleUpdate(
   target: UpdateTarget,
   includePrereleases: boolean,
   readManifest: (url: string) => Promise<OfficialUpdateManifest>,
+  signal?: AbortSignal,
 ) {
   let firstFailure: unknown;
   for (const release of releases) {
+    throwIfUpdateCheckCancelled(signal);
     if (release.draft || (!includePrereleases && release.prerelease)) continue;
     const asset = selectUpdateAsset(release.assets, target);
     if (!asset) continue;
     try {
-      const update = await getReleaseUpdate(release, target, readManifest);
+      const update = await awaitWithCancel(getReleaseUpdate(release, target, readManifest), signal);
       if (update) return { release, asset, update };
     } catch (error) {
+      if (isUpdateCheckCancelledError(error) || signal?.aborted) throw new UpdateCheckCancelledError();
       firstFailure ??= error;
     }
   }
@@ -264,14 +338,18 @@ export async function selectOfficialUpdate(
   target: UpdateTarget,
   includePrereleases: boolean,
   readManifest: (url: string) => Promise<OfficialUpdateManifest>,
+  signal?: AbortSignal,
 ) {
   const candidates = [...new Set(tags)].slice(0, 10).map(tag => ({ tag, url: officialReleaseManifestUrl(tag) }));
   const urls = [...candidates, { tag: '', url: officialReleaseManifestUrl() }];
   let readAny = false;
   let firstFailure: unknown;
   for (let index = 0; index < urls.length; index += 3) {
+    throwIfUpdateCheckCancelled(signal);
     const batch = await Promise.allSettled(urls.slice(index, index + 3).map(async candidate => {
-      const manifest = await readManifest(candidate.url);
+      throwIfUpdateCheckCancelled(signal);
+      const manifest = await awaitWithCancel(readManifest(candidate.url), signal);
+      throwIfUpdateCheckCancelled(signal);
       const release = releaseFromOfficialManifest(manifest, target);
       if (candidate.tag && release.tag_name !== candidate.tag) {
         throw new Error('官方更新清单的版本与发布标签不一致');
@@ -280,14 +358,20 @@ export async function selectOfficialUpdate(
       if (!includePrereleases && release.prerelease) return null;
       const asset = selectUpdateAsset(release.assets, target);
       if (!asset) return null;
-      const update = await getReleaseUpdate(release, target, readManifest, manifest);
+      const update = await awaitWithCancel(getReleaseUpdate(release, target, readManifest, manifest), signal);
       return update ? { release, asset, update } : null;
     }));
     for (const result of batch) {
       if (result.status === 'fulfilled' && result.value) return result.value;
-      if (result.status === 'rejected') firstFailure ??= result.reason;
+      if (result.status === 'rejected') {
+        if (isUpdateCheckCancelledError(result.reason) || signal?.aborted) {
+          throw new UpdateCheckCancelledError();
+        }
+        firstFailure ??= result.reason;
+      }
     }
   }
+  throwIfUpdateCheckCancelled(signal);
   if (!readAny && firstFailure !== undefined) throw firstFailure;
   return null;
 }

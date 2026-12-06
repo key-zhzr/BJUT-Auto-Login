@@ -333,7 +333,7 @@ function heightTransition(
     auxAnims.push(portal.animate(
       [
         { height: `${from}px`, opacity: 1 },
-        { height: `${Math.max(0, from - (from - to) * 0.48)}px`, opacity: 1, offset: 0.48 },
+        { height: `${Math.max(0, from - (from - to) * 0.68)}px`, opacity: 1, offset: 0.68 },
         { height: `${to}px`, opacity: 0, offset: 1 },
       ],
       { duration, easing, fill: 'both' },
@@ -467,7 +467,7 @@ export function setExpanded(details: HTMLDetailsElement, expanded: boolean, prev
     const keyframes: Keyframe[] = collapsing
       ? [
           { opacity: fromFrac, transform: `translate3d(0, ${((1 - fromFrac) * -6).toFixed(2)}px, 0)` },
-          { opacity: Number((fromFrac * 0.92).toFixed(3)), offset: 0.48 },
+          { opacity: Number((fromFrac * 0.88).toFixed(3)), offset: 0.72 },
           { opacity: toFrac, transform: `translate3d(0, ${((1 - toFrac) * -6).toFixed(2)}px, 0)`, offset: 1 },
         ]
       : [

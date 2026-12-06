@@ -1572,8 +1572,8 @@ class OverflowMenuInstance {
         Math.min(curW, curH) / 2,
       );
 
-      const outT = clamp(elapsedSec / 0.1, 0, 1);
-      const reveal = outT >= 1 ? 0 : startReveal * (1 - Math.pow(outT, 0.75));
+      const outT = clamp(elapsedSec / 0.22, 0, 1);
+      const reveal = outT >= 1 ? 0 : startReveal * (1 - Math.pow(outT, 1.35));
       const revealStr = reveal.toFixed(3);
       const shiftY = -Math.max(0, m.cardHeight - curH) * 0.28;
       const shiftStr = `${shiftY.toFixed(1)}px`;
@@ -1588,7 +1588,7 @@ class OverflowMenuInstance {
       this.trigger.style.transform = lift > 0.1 ? `translate3d(0, ${(-away * lift).toFixed(2)}px, 0)` : '';
       this.trigger.style.pointerEvents = '';
 
-      const absorbedT = clamp((elapsedSec - 0.22) / 0.16, 0, 1);
+      const absorbedT = clamp((elapsedSec - 0.14) / 0.20, 0, 1);
       const glassOpacity = 1 - absorbedT * absorbedT * (3 - 2 * absorbedT);
 
       const s = this.menu.style;

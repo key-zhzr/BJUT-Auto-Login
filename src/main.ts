@@ -1,4 +1,11 @@
 import { setupRouterControl } from './router-control';
+import {
+  setupDashboardLayout,
+  readDashboardLayoutPreference,
+  writeDashboardLayoutPreference,
+  type DashboardLayoutController,
+} from './dashboard-layout';
+import { computeTrafficGaugeState, type FlowCardDisplayMode } from './traffic-quota';
 import { getTrayPreferences, loadTrayPreferences, setupTrayPreferences } from './tray-preferences';
 import { setupOnboarding } from './onboarding';
 import { setupDeviceUsage } from './device-usage-view';
@@ -18,6 +25,7 @@ import { chooseConfigTransfer } from './config-transfer-dialog';
 import { setupScrollLayout } from './scroll-layout';
 import { setupPageHeaders } from './page-headers';
 import { setupBasicModals } from './basic-modals';
+import { findTopmostVisibleOverlay, setupPredictiveBack } from './predictive-back';
 import { setupPressFeedback } from './press-feedback';
 import { setupDisclosureMotion, setVisible, animateResize } from './layout-motion';
 import { setupSwitchDrag } from './switch-drag';
@@ -42,8 +50,8 @@ import { isLiquidNavAnimating, setLiquidNavStageHandler, setupLiquidNav, syncLiq
 import {
   Activity, AlertCircle, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpCircle, BarChart2, Bell, Check, CheckCircle, ChevronDown, ChevronUp,
   ChevronLeft, ChevronRight, CircleDollarSign, ClipboardCopy, ClipboardPaste, Clock, Copy, CreditCard, Database, Download, Edit2, ExternalLink, Eye, FileText, Filter, GripVertical,
-  Fingerprint, History, Home, Info, LayoutDashboard, Loader, LogIn, MessageSquareWarning, Minimize2, Minus, MonitorSmartphone, MoreVertical, Palette, Pause, Play, Plus, Power, Route, Router, Smartphone,
-  QrCode, ReceiptText, RefreshCw, Scissors, Search, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Square, Trash2, User, UserSearch, Users, Wifi,
+  Fingerprint, History, Home, Info, LayoutDashboard, Loader, LogIn, MessageSquareWarning, Minimize2, Minus, MonitorSmartphone, MoreVertical, Palette, Pause, Pencil, Play, Plus, Power, Route, Router, Smartphone,
+  QrCode, ReceiptText, RefreshCw, RotateCcw, Scissors, Search, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Square, Trash2, User, UserSearch, Users, Wifi,
   WalletCards, WifiOff, X,
 } from 'lucide';
 import { refreshAllThemeIcons, renderThemeIcons } from './winui-icons';
@@ -79,7 +87,15 @@ import { requestNetworkTrustApproval, showNetworkTrustListModal } from './networ
 import { applyConfiguredUiText, formatDashboardTimestamp, formatLocalDateTime, UI_TEXT } from './ui-text';
 import { SETTINGS_COPY } from './ui-copy/settings';
 import { formatBuildTimestamp, formatBytes, isBuildTimestamp, renderReleaseNotes, selectUpdateAsset } from './update-utils';
-import { loadGitHubReleases, officialReleaseManifestUrl, releaseFromOfficialManifest, selectCompatibleUpdate, selectOfficialUpdate } from './update-source';
+import {
+  isUpdateCheckCancelledError,
+  loadGitHubReleases,
+  officialReleaseManifestUrl,
+  releaseFromOfficialManifest,
+  selectCompatibleUpdate,
+  selectOfficialUpdate,
+  UpdateCheckCancelledError,
+} from './update-source';
 import {
   buildWechatPaymentRelayUrl,
   createWechatPaymentRelaySession,
@@ -107,8 +123,8 @@ const rechargeHours = new RechargeHours(() => invoke('get_network_time'));
 const icons = {
   Activity, AlertCircle, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpCircle, BarChart2, Bell, Check, CheckCircle, ChevronDown, ChevronUp,
   ChevronLeft, ChevronRight, CircleDollarSign, ClipboardCopy, ClipboardPaste, Clock, Copy, CreditCard, Database, Download, Edit2, ExternalLink, Eye, FileText, Filter, GripVertical,
-  Fingerprint, History, Home, Info, LayoutDashboard, Loader, LogIn, MessageSquareWarning, Minimize2, Minus, MonitorSmartphone, MoreVertical, Palette, Pause, Play, Plus, Power, Route, Router, Smartphone,
-  QrCode, ReceiptText, RefreshCw, Scissors, Search, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Square, Trash2, User, UserSearch, Users, Wifi,
+  Fingerprint, History, Home, Info, LayoutDashboard, Loader, LogIn, MessageSquareWarning, Minimize2, Minus, MonitorSmartphone, MoreVertical, Palette, Pause, Pencil, Play, Plus, Power, Route, Router, Smartphone,
+  QrCode, ReceiptText, RefreshCw, RotateCcw, Scissors, Search, Settings, ShieldAlert, ShieldCheck, SlidersHorizontal, Square, Trash2, User, UserSearch, Users, Wifi,
   WalletCards, WifiOff, X,
 };
 
@@ -414,6 +430,13 @@ if (navigator.userAgent.includes('Mac OS X')) {
     }).catch(() => {});
   }
 }
+const syncMacosOnlyVisibility = () => {
+  const isMacos = document.body.classList.contains('is-macos');
+  document.querySelectorAll<HTMLElement>('.macos-only').forEach((el) => {
+    el.hidden = !isMacos;
+  });
+};
+syncMacosOnlyVisibility();
 
 const syncWindowMaximizeGlyph = async () => {
   if (!window.__TAURI__) return;
@@ -635,6 +658,219 @@ interface PermissionHealthItem {
 
 let updateDownloadPaused = false;
 let updateDownloadInProgress = false;
+let hasCheckedUpdatesThisSession = false;
+let autoUpdateCheckScheduled = false;
+
+interface DiscoveredUpdateInfo {
+  release: GitHubRelease;
+  target: UpdateTarget;
+  asset: GitHubReleaseAsset;
+  update: { sameVersion: boolean; buildTimestamp?: number };
+  installAvailable: boolean;
+  signedManifest?: GitHubReleaseAsset;
+}
+
+let pendingDiscoveredUpdate: DiscoveredUpdateInfo | null = null;
+let dismissedUpdateBannerKey = '';
+let activeUpdateQueryController: { abort: () => void } | null = null;
+
+function normalizeUpdateCheckInterval(value: unknown): 'startup' | 'daily' | 'weekly' {
+  return value === 'startup' || value === 'weekly' ? value : 'daily';
+}
+
+function setUpdateQueryProgressVisible(visible: boolean, statusText = '正在连接 GitHub 查询更新…') {
+  const row = document.getElementById('update-check-progress-row');
+  const statusEl = document.getElementById('update-check-status-text');
+  if (statusEl) statusEl.textContent = statusText;
+  if (row) row.hidden = !visible;
+}
+
+function renderDiscoveredUpdateBanner() {
+  const banner = document.getElementById('update-available-banner');
+  const bannerTitle = document.getElementById('update-available-title');
+  const bannerText = document.getElementById('update-available-text');
+  const notice = document.getElementById('about-update-notice');
+  const noticeText = document.getElementById('about-update-notice-text');
+  if (!pendingDiscoveredUpdate) {
+    if (banner) banner.hidden = true;
+    if (notice) notice.hidden = true;
+    syncSettingsOverviewSummaries();
+    return;
+  }
+  const { release, asset, update } = pendingDiscoveredUpdate;
+  const key = `${release.tag_name}:${update.buildTimestamp ?? ''}`;
+  const kindLabel = update.sameVersion ? '同版本新构建' : '新版本';
+  const summary = `发现${kindLabel} ${release.tag_name}（${asset.name}）`;
+  if (bannerTitle) bannerTitle.textContent = `发现${kindLabel} ${release.tag_name}`;
+  if (bannerText) bannerText.textContent = `可更新至 ${release.tag_name}，安装包 ${asset.name}`;
+  if (banner) banner.hidden = dismissedUpdateBannerKey === key;
+  if (noticeText) noticeText.textContent = summary;
+  if (notice) notice.hidden = false;
+  syncSettingsOverviewSummaries();
+}
+
+async function runCancellableUpdateQuery<T>(
+  statusText: string,
+  task: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  if (activeUpdateQueryController) {
+    activeUpdateQueryController.abort();
+  }
+  const controller = new AbortController();
+  let abortedByUser = false;
+  activeUpdateQueryController = {
+    abort: () => {
+      if (abortedByUser) return;
+      abortedByUser = true;
+      setUpdateQueryProgressVisible(true, '正在取消查询…');
+      controller.abort(new UpdateCheckCancelledError());
+      if (window.__TAURI__) {
+        void invoke('cancel_update_check').catch(() => {});
+      }
+    },
+  };
+  setUpdateQueryProgressVisible(true, statusText);
+  try {
+    if (window.__TAURI__) {
+      await invoke('begin_update_check');
+    }
+    if (abortedByUser || controller.signal.aborted) {
+      throw new UpdateCheckCancelledError();
+    }
+    return await task(controller.signal);
+  } catch (error) {
+    if (abortedByUser || controller.signal.aborted || isUpdateCheckCancelledError(error)) {
+      throw new UpdateCheckCancelledError();
+    }
+    throw error;
+  } finally {
+    activeUpdateQueryController = null;
+    setUpdateQueryProgressVisible(false);
+  }
+}
+
+async function queryLatestCandidateForChannel(
+  channel: string,
+  signal?: AbortSignal,
+  onFallbackLog?: (message: string) => void,
+): Promise<DiscoveredUpdateInfo | { target: UpdateTarget; candidate: null }> {
+  const target = await invoke<UpdateTarget>('get_update_target');
+  if (signal?.aborted) throw new UpdateCheckCancelledError();
+  const readManifest = (url: string) => {
+    if (signal?.aborted) return Promise.reject(new UpdateCheckCancelledError());
+    return invoke<OfficialUpdateManifest>('fetch_official_update_manifest', { url });
+  };
+  const includePrereleases = channel !== 'release';
+  let candidate;
+  try {
+    const loaded = await loadGitHubReleases(20, { signal });
+    if (loaded.warning && onFallbackLog) onFallbackLog(loaded.warning);
+    candidate = await selectCompatibleUpdate(loaded.releases, target, includePrereleases, readManifest, signal);
+    if (!candidate && !loaded.releases.some(release => !release.draft && !release.prerelease && selectUpdateAsset(release.assets, target))) {
+      candidate = await selectOfficialUpdate([], target, false, readManifest, signal);
+    }
+  } catch (apiError) {
+    if (signal?.aborted || isUpdateCheckCancelledError(apiError)) {
+      throw new UpdateCheckCancelledError();
+    }
+    const tags = includePrereleases
+      ? await invoke<string[]>('fetch_official_release_tags').catch(tagErr => {
+        if (signal?.aborted || isUpdateCheckCancelledError(tagErr)) {
+          throw new UpdateCheckCancelledError();
+        }
+        return [] as string[];
+      })
+      : [];
+    candidate = await selectOfficialUpdate(tags, target, includePrereleases, readManifest, signal);
+    if (onFallbackLog) {
+      onFallbackLog(`${String(apiError)}；已改用 GitHub 官方发布订阅和签名更新清单`);
+    }
+  }
+  if (!candidate) {
+    return { target, candidate: null };
+  }
+  const { release, asset, update } = candidate;
+  const signedManifest = release.assets.find(item => item.name === 'latest.json');
+  const installAvailable = target.platform === 'android'
+    || (target.platform !== 'ios' && Boolean(signedManifest));
+  return { release, target, asset, update, installAvailable, signedManifest };
+}
+
+async function openDiscoveredUpdateDialog(discovered: DiscoveredUpdateInfo): Promise<void> {
+  const { release, target, asset, update, installAvailable, signedManifest } = discovered;
+  if (target.platform !== 'android' && !signedManifest) {
+    log('系统', `版本 ${release.tag_name} 缺少 Tauri 签名更新清单`, 'error');
+  }
+  const choice = await showUpdateDialog(release, target, asset, { installAvailable, ...update });
+  if (!choice) return;
+  if (choice === 'browser') {
+    await openUrl(asset.browser_download_url);
+    log('系统', `已在浏览器打开更新包：${asset.name}`, 'success');
+    return;
+  }
+  try {
+    await invoke('download_and_install_update', {
+      url: target.platform === 'android'
+        ? asset.browser_download_url
+        : signedManifest!.browser_download_url,
+      fileName: asset.name,
+    });
+    const progressText = document.getElementById('update-progress-text');
+    if (progressText) progressText.textContent = '系统安装程序已启动，请按系统提示完成安装。';
+    log('系统', `更新包 ${asset.name} 已下载，系统安装程序已启动`, 'success');
+    pendingDiscoveredUpdate = null;
+    renderDiscoveredUpdateBanner();
+    window.setTimeout(() => document.getElementById('update-modal')?.classList.add('hidden'), 2500);
+  } catch (error) {
+    updateDownloadInProgress = false;
+    updateDownloadPaused = false;
+    setUpdateDownloadControls(false);
+    document.getElementById('update-modal')?.classList.add('hidden');
+    throw error;
+  }
+}
+
+async function runAutoUpdateCheck(): Promise<void> {
+  if (!window.__TAURI__ || hasCheckedUpdatesThisSession || activeUpdateQueryController || updateDownloadInProgress) {
+    return;
+  }
+  if (localStorage.getItem('bjut_auto_check_updates') === 'false') return;
+  const interval = normalizeUpdateCheckInterval(localStorage.getItem('bjut_update_check_interval'));
+  const lastCheckedSec = Number(localStorage.getItem('bjut_last_update_check_at') || '0') || 0;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const minElapsedSec = interval === 'startup' ? 0 : interval === 'weekly' ? 7 * 86400 : 86400;
+  if (minElapsedSec > 0 && lastCheckedSec > 0 && nowSec - lastCheckedSec < minElapsedSec) {
+    return;
+  }
+  hasCheckedUpdatesThisSession = true;
+  const channel = localStorage.getItem('bjut_update_channel') === 'prerelease' ? 'prerelease' : 'release';
+  try {
+    const result = await queryLatestCandidateForChannel(channel);
+    localStorage.setItem('bjut_last_update_check_at', String(Math.floor(Date.now() / 1000)));
+    void syncConfigToRust().catch(() => {});
+    if ('candidate' in result && result.candidate === null) {
+      pendingDiscoveredUpdate = null;
+      renderDiscoveredUpdateBanner();
+      return;
+    }
+    const discovered = result as DiscoveredUpdateInfo;
+    pendingDiscoveredUpdate = discovered;
+    renderDiscoveredUpdateBanner();
+    log('系统', `自动检查发现${discovered.update.sameVersion ? '同版本新构建' : '新版本'} ${discovered.release.tag_name}`, 'success');
+  } catch (error) {
+    if (!isUpdateCheckCancelledError(error)) {
+      console.debug('Auto update check skipped/failed:', error);
+    }
+  }
+}
+
+function scheduleAutoUpdateCheck() {
+  if (autoUpdateCheckScheduled || !window.__TAURI__) return;
+  autoUpdateCheckScheduled = true;
+  window.setTimeout(() => {
+    void runAutoUpdateCheck();
+  }, 3500);
+}
 
 function restoreUpdateEntryButtons() {
   const check = document.getElementById('btn-check-update') as HTMLButtonElement | null;
@@ -948,6 +1184,9 @@ function configBackupUiPreferences(): Record<string, string | null> {
   return {
     moreOptions: localStorage.getItem('bjut_more_options'),
     updateChannel: localStorage.getItem('bjut_update_channel'),
+    autoCheckUpdates: localStorage.getItem('bjut_auto_check_updates'),
+    updateCheckInterval: localStorage.getItem('bjut_update_check_interval'),
+    dashboardLayout: readDashboardLayoutPreference(),
   };
 }
 
@@ -959,6 +1198,18 @@ function applyConfigBackupUiPreferences(preferences: Record<string, unknown> | n
   };
   restore('moreOptions', 'bjut_more_options');
   restore('updateChannel', 'bjut_update_channel');
+  restore('autoCheckUpdates', 'bjut_auto_check_updates');
+  restore('updateCheckInterval', 'bjut_update_check_interval');
+  if (typeof preferences.dashboardLayout === 'string') {
+    writeDashboardLayoutPreference(preferences.dashboardLayout);
+    dashboardLayout?.reloadFromStorage();
+    const moreOptionsEl = document.getElementById('setting-more-options') as HTMLInputElement | null;
+    if (moreOptionsEl && dashboardLayout) {
+      const visible = !dashboardLayout.isWidgetHidden('override-options');
+      localStorage.setItem('bjut_more_options', String(visible));
+      moreOptionsEl.checked = visible;
+    }
+  }
 }
 
 function scheduleVpnMaximumRollback() {
@@ -984,6 +1235,7 @@ function updateUsagePreferences() {
   const retention=getUsageRetention();
   for(const [key,value] of Object.entries(retention)){const input=document.querySelector<HTMLInputElement>(`[data-usage-retention="${key}"]`);if(input)input.value=String(value);}
   const estimate=document.getElementById('usage-storage-estimate');if(estimate)estimate.textContent=`每台设备预计约 ${(usageStorageEstimate(1,retention)/1048576).toFixed(1)} MB（含保存时临时空间）。存储上限 ${retention.storageMb} MB，达到上限时优先保留较新记录。`;
+  syncSettingInputDisplays();
 }
 function getUsageRetention():UsageRetention{try{return {...defaultUsageRetention,...JSON.parse(localStorage.getItem('bjut_traffic_retention')||'{}')};}catch{return {...defaultUsageRetention};}}
 
@@ -1024,6 +1276,10 @@ function syncConfigToRust(): Promise<void> {
     android_notify_network_status: localStorage.getItem('bjut_android_notify_network_status') !== 'false',
     android_notify_login_results: localStorage.getItem('bjut_android_notify_login_results') !== 'false',
     android_notify_background_errors: localStorage.getItem('bjut_android_notify_background_errors') !== 'false',
+    update_channel: localStorage.getItem('bjut_update_channel') === 'prerelease' ? 'prerelease' : 'release',
+    auto_check_updates: localStorage.getItem('bjut_auto_check_updates') !== 'false',
+    update_check_interval: normalizeUpdateCheckInterval(localStorage.getItem('bjut_update_check_interval')),
+    last_update_check_at: Number(localStorage.getItem('bjut_last_update_check_at') || '0') || 0,
   };
   let persistedPasswordUsers: Set<string> | null = null;
   const operation = configSyncQueue
@@ -1169,6 +1425,27 @@ async function loadConfigFromRust(): Promise<boolean> {
     localStorage.setItem('bjut_android_notify_network_status', String(config.android_notify_network_status !== false));
     localStorage.setItem('bjut_android_notify_login_results', String(config.android_notify_login_results !== false));
     localStorage.setItem('bjut_android_notify_background_errors', String(config.android_notify_background_errors !== false));
+    const loadedUpdateChannel = config.update_channel === 'prerelease'
+      ? 'prerelease'
+      : config.update_channel === 'release'
+        ? 'release'
+        : (localStorage.getItem('bjut_update_channel') === 'prerelease' ? 'prerelease' : 'release');
+    const loadedAutoCheckUpdates = typeof config.auto_check_updates === 'boolean'
+      ? config.auto_check_updates
+      : localStorage.getItem('bjut_auto_check_updates') !== 'false';
+    const loadedUpdateInterval = config.update_check_interval
+      ? normalizeUpdateCheckInterval(config.update_check_interval)
+      : normalizeUpdateCheckInterval(localStorage.getItem('bjut_update_check_interval'));
+    const loadedLastUpdateCheckAt = Math.max(
+      Number(config.last_update_check_at || 0) || 0,
+      Number(localStorage.getItem('bjut_last_update_check_at') || '0') || 0,
+    );
+    localStorage.setItem('bjut_update_channel', loadedUpdateChannel);
+    localStorage.setItem('bjut_auto_check_updates', String(loadedAutoCheckUpdates));
+    localStorage.setItem('bjut_update_check_interval', loadedUpdateInterval);
+    if (loadedLastUpdateCheckAt > 0) {
+      localStorage.setItem('bjut_last_update_check_at', String(loadedLastUpdateCheckAt));
+    }
     
     autoLoginEnabled = config.auto_login;
     checkInterval = config.check_interval;
@@ -1194,6 +1471,9 @@ async function loadConfigFromRust(): Promise<boolean> {
     settingAndroidNotifyNetworkStatus.checked = config.android_notify_network_status !== false;
     settingAndroidNotifyLoginResults.checked = config.android_notify_login_results !== false;
     settingAndroidNotifyBackgroundErrors.checked = config.android_notify_background_errors !== false;
+    settingUpdateChannel.value = loadedUpdateChannel;
+    if (settingAutoCheckUpdates) settingAutoCheckUpdates.checked = loadedAutoCheckUpdates;
+    if (settingUpdateCheckInterval) settingUpdateCheckInterval.value = loadedUpdateInterval;
     renderAndroidNotificationModeDescription();
     renderNetworkProfiles();
     syncSettingsOverviewSummaries();
@@ -1202,6 +1482,7 @@ async function loadConfigFromRust(): Promise<boolean> {
     if (settingCheckIntervalBg) {
       settingCheckIntervalBg.value = config.check_interval_bg.toString();
     }
+    syncSettingInputDisplays();
 
     if (legacyAccounts !== null) {
       try {
@@ -1441,8 +1722,25 @@ async function initializeRustEvents() {
             }
           }
           renderBillingCenter(billingOverviewToUserInfo(update.data));
+          syncPortalUserInfoFromBilling(update.data.account, {
+            balance: update.data.balance,
+            flow: update.data.remainingFlow,
+            flowPending: false,
+            usedFlow: update.data.usedFlow,
+            package: update.data.package,
+            packageDetail: update.data.packageDetail,
+            billingCycle: update.data.billingCycle,
+            consumeLimit: update.data.consumeLimit,
+            currentCycleSpend: update.data.currentCycleSpend,
+          });
         } else if (update.module === 'service') {
           renderBillingService({ service: update.data } as BillingCenterData);
+          syncPortalUserInfoFromBilling(event.payload.account, {
+            package: update.data.currentPackage || undefined,
+            packageDetail: update.data.packageDetail,
+            consumeLimit: update.data.consumeLimit,
+            currentCycleSpend: update.data.currentCycleSpend,
+          });
         } else if (update.module === 'devices') {
           renderBillingDevices({ devices: update.data } as BillingCenterData);
         } else if (update.module === 'security') {
@@ -1718,6 +2016,17 @@ const infoAccount = document.getElementById('info-account')!;
 const infoAccountLabel = document.getElementById('info-account-label')!;
 const infoBalance = document.getElementById('info-balance')!;
 const infoFlow = document.getElementById('info-flow')!;
+const infoFlowCard = document.getElementById('dashboard-flow-card')!;
+const infoFlowLabel = document.getElementById('info-flow-label')!;
+const infoFlowSub = document.getElementById('info-flow-sub')!;
+const trafficGaugeCard = document.getElementById('dashboard-traffic-gauge-card');
+const trafficGaugeOuterArc = document.getElementById('traffic-gauge-outer-arc') as SVGCircleElement | null;
+const trafficGaugeInnerArc = document.getElementById('traffic-gauge-inner-arc') as SVGCircleElement | null;
+const trafficGaugeCenterValue = document.getElementById('traffic-gauge-center-value');
+const trafficGaugeCenterLabel = document.getElementById('traffic-gauge-center-label');
+const trafficGaugePlanMeta = document.getElementById('traffic-gauge-plan-meta');
+const trafficGaugeBalanceMeta = document.getElementById('traffic-gauge-balance-meta');
+const trafficGaugePackageBadge = document.getElementById('traffic-gauge-package-badge');
 const btnOpenBilling = document.getElementById('btn-open-billing') as HTMLButtonElement;
 const btnCloseBilling = document.getElementById('btn-close-billing') as HTMLButtonElement;
 const btnRefreshBillingCenter = document.getElementById('btn-refresh-billing-center') as HTMLButtonElement;
@@ -1924,6 +2233,8 @@ let settingColorMode: CustomSelect;
 let overrideAccountSelect: CustomSelect;
 let overrideMethodSelect: CustomSelect;
 let settingUpdateChannel: CustomSelect;
+let settingUpdateCheckInterval: CustomSelect | null = null;
+const settingAutoCheckUpdates = document.getElementById('setting-auto-check-updates') as HTMLInputElement | null;
 let settingVpnCompatibility: CustomSelect;
 let settingAuthStack: CustomSelect;
 let settingAndroidNotificationMode: CustomSelect;
@@ -1970,6 +2281,8 @@ let billingAccountFollowsDefault = true;
 let rechargePayerFollowsBilling = true;
 let rechargeTargetFollowsPayer = true;
 let portalUserInfoCache: UserInfo | null = null;
+let dashboardLayout: DashboardLayoutController | null = null;
+let flowCardModeOverride: FlowCardDisplayMode | null = null;
 let activeBillingWorkbenchSection: BillingWorkbenchSection = 'overview';
 let campusAccountDiscoveryPromise: Promise<void> | null = null;
 let lastCampusAccountDiscoveryAt = 0;
@@ -2098,6 +2411,9 @@ async function init() {
   settingAccentColor = new CustomSelect('setting-accent-color');
   settingColorMode = new CustomSelect('setting-color-mode');
   settingUpdateChannel = new CustomSelect('setting-update-channel');
+  settingUpdateCheckInterval = document.getElementById('setting-update-check-interval')
+    ? new CustomSelect('setting-update-check-interval')
+    : null;
   settingLogLevel = new CustomSelect('setting-log-level');
   settingLogLevel.setOptions([...LOG_LEVELS]);
   settingVpnCompatibility = new CustomSelect('setting-vpn-compatibility');
@@ -2343,6 +2659,13 @@ async function init() {
   settingAutoLogin.checked = autoLoginEnabled;
   settingWifiChangeDetect.checked = wifiChangeDetectEnabled;
   settingCheckInterval.value = checkInterval.toString();
+  if (settingBalanceThreshold && localStorage.getItem('bjut_balance_alert_threshold') !== null) {
+    settingBalanceThreshold.value = String(Math.max(0, parseFloat(localStorage.getItem('bjut_balance_alert_threshold') || '10') || 0));
+  }
+  if (settingFlowThreshold && localStorage.getItem('bjut_flow_alert_threshold') !== null) {
+    settingFlowThreshold.value = String(Math.max(0, parseFloat(localStorage.getItem('bjut_flow_alert_threshold') || '5') || 0));
+  }
+  syncSettingInputDisplays();
 
   // Handle autostart and quit element visibility and status
   if (!window.__TAURI__) {
@@ -2370,6 +2693,12 @@ async function init() {
   settingAuthStack.value = localStorage.getItem('bjut_auth_stack') || 'auto';
   settingVpnCompatibility.value = localStorage.getItem('bjut_vpn_compatibility') || 'high';
   settingUpdateChannel.value = localStorage.getItem('bjut_update_channel') || 'release';
+  if (settingAutoCheckUpdates) {
+    settingAutoCheckUpdates.checked = localStorage.getItem('bjut_auto_check_updates') !== 'false';
+  }
+  if (settingUpdateCheckInterval) {
+    settingUpdateCheckInterval.value = normalizeUpdateCheckInterval(localStorage.getItem('bjut_update_check_interval'));
+  }
   syncSettingsOverviewSummaries();
   if (window.__TAURI__) {
     void invoke<UpdateTarget>('get_update_target')
@@ -2394,6 +2723,22 @@ async function init() {
   overscrollBounce = setupOverscrollBounce();
   setupDisclosureMotion();
   setupSwitchDrag();
+  dashboardLayout = setupDashboardLayout({
+    onHiddenChange: (id, hidden) => {
+      if (id === 'override-options') {
+        const enabled = !hidden;
+        localStorage.setItem('bjut_more_options', String(enabled));
+        const settingMore = document.getElementById('setting-more-options') as HTMLInputElement | null;
+        if (settingMore) settingMore.checked = enabled;
+      }
+    },
+  });
+  renderDashboardTrafficCards();
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && dashboardLayout?.exitEditMode()) {
+      event.preventDefault();
+    }
+  });
   onBillingSourceChange(source => applyBillingSource(source));
   setRouterBillingProgressListener((percent,message)=>{
     if(getBillingSource()!=='router' || !billingCenterLoading)return;
@@ -2425,6 +2770,12 @@ async function init() {
           : parseRouterLogLines(text);
         virtualLogs.setRouterEntries(entries);
       },
+      onDashboardWidgetAvailabilityChange: (id, available) => {
+        dashboardLayout?.setWidgetAvailable(id, available);
+      },
+      onLocalHeadingVisibilityChange: visible => {
+        dashboardLayout?.setLocalHeadingVisible(visible);
+      },
     },
   );
   setupEventListeners();
@@ -2449,10 +2800,13 @@ async function init() {
     catch{localStorage.setItem('bjut_traffic_monitor_scope',previous);updateUsagePreferences();}
   }));
   document.querySelectorAll<HTMLInputElement>('[data-usage-retention]').forEach(input=>input.addEventListener('change',async()=>{
-    if(!input.reportValidity())return;const previous=getUsageRetention(),next={...previous,[input.dataset.usageRetention!]:Number(input.value)};
+    const numeric = Number(input.value);
+    if(!Number.isFinite(numeric) || !input.checkValidity()){updateUsagePreferences();return;}
+    const previous=getUsageRetention(),next={...previous,[input.dataset.usageRetention!]:numeric};
     localStorage.setItem('bjut_traffic_retention',JSON.stringify(next));
     try{await syncConfigToRust();window.dispatchEvent(new Event('usage-preferences'));}catch{localStorage.setItem('bjut_traffic_retention',JSON.stringify(previous));}updateUsagePreferences();
   }));
+  setupSettingsRowInteractions();
   const onboarding=setupOnboarding({accounts:()=>accountsCache.length,navigate:(page,opts)=>activatePage(page,undefined,opts),android:IS_ANDROID,desktop:!IS_ANDROID});
   setupEventDrivenNetworkDetection();
   renderAccounts();
@@ -2524,6 +2878,7 @@ async function init() {
         log('系统', '应用启动');
         await showStartupFailures();
         onboarding.start();
+        scheduleAutoUpdateCheck();
       } else {
         startWifiChangeCheckLoop();
         startConnectivityCheckLoop();
@@ -2568,6 +2923,7 @@ async function init() {
           window.AndroidBridge.stopKeepAliveService();
         }
       }
+      scheduleAutoUpdateCheck();
     } else {
       startWifiChangeCheckLoop();
       startConnectivityCheckLoop();
@@ -3229,10 +3585,20 @@ function syncSettingsOverviewSummaries() {
     'settings-summary-usage',
     `${alertsOn ? '提醒开启' : '提醒关闭'}${trafficOn ? ' · 统计开启' : ''}`,
   );
-  const channel = localStorage.getItem('bjut_update_channel') || 'release';
-  setSettingsSummaryText('settings-summary-advanced', channel === 'prerelease' ? '预览版' : '正式版');
+  const logLevelLabels: Record<string, string> = {
+    debug: '调试',
+    info: '信息',
+    warn: '警告',
+    error: '错误',
+  };
+  const logLevel = recognizedLogLevel(localStorage.getItem('bjut_log_level')) ?? 'info';
+  setSettingsSummaryText('settings-summary-advanced', `日志${logLevelLabels[logLevel] || '信息'}`);
+  const channel = localStorage.getItem('bjut_update_channel') === 'prerelease' ? '预览版' : '正式版';
   const versionText = document.getElementById('app-version')?.textContent?.trim() || 'v0.1.6';
-  setSettingsSummaryText('settings-summary-about', versionText);
+  setSettingsSummaryText(
+    'settings-summary-about',
+    pendingDiscoveredUpdate ? `发现新版本 ${pendingDiscoveredUpdate.release.tag_name}` : `${versionText} · ${channel}`,
+  );
 }
 
 const viewScrollPositions = new Map<string, number>();
@@ -3365,6 +3731,168 @@ function openSettingsSubpage(
       settingsMotionTimer = null;
     }, 240);
   }
+}
+
+let settingsRowInteractionsInitialized = false;
+let activeSettingInputCleanup: (() => void) | null = null;
+
+function syncSettingInputDisplays() {
+  document.querySelectorAll<HTMLElement>('#settings .setting-item[data-setting-input-unit]').forEach(row => {
+    const input = row.querySelector<HTMLInputElement>('input[type="number"]');
+    const valueText = row.querySelector<HTMLElement>('.setting-value-text');
+    if (!input || !valueText) return;
+    const unit = row.dataset.settingInputUnit || '';
+    const raw = input.value.trim();
+    valueText.textContent = raw ? (unit ? `${raw} ${unit}` : raw) : '—';
+  });
+}
+
+function openSettingInputSheet(sourceInput: HTMLInputElement, title: string, unit: string) {
+  const modal = document.getElementById('setting-input-modal');
+  const form = document.getElementById('setting-input-form') as HTMLFormElement | null;
+  const titleEl = document.getElementById('setting-input-modal-title');
+  const labelEl = document.getElementById('setting-input-modal-label');
+  const fieldEl = document.getElementById('setting-input-modal-field') as HTMLInputElement | null;
+  const hintEl = document.getElementById('setting-input-modal-hint');
+  const cancelBtn = document.getElementById('btn-setting-input-cancel') as HTMLButtonElement | null;
+  if (!modal || !form || !fieldEl) return;
+
+  activeSettingInputCleanup?.();
+  const returnFocusEl = (sourceInput.closest('.setting-item') as HTMLElement | null) || (document.activeElement as HTMLElement | null);
+  const cleanTitle = title.replace(/（[^）]*）\s*$/, '').trim() || '修改设置';
+  if (titleEl) titleEl.textContent = cleanTitle;
+  if (labelEl) labelEl.textContent = unit ? `${cleanTitle}（${unit}）` : cleanTitle;
+  fieldEl.min = sourceInput.min;
+  fieldEl.max = sourceInput.max;
+  fieldEl.step = sourceInput.step || '1';
+  fieldEl.value = sourceInput.value;
+
+  if (hintEl) {
+    const min = sourceInput.min.trim();
+    const max = sourceInput.max.trim();
+    const unitSuffix = unit ? ` ${unit}` : '';
+    if (min && max) {
+      hintEl.textContent = `可设置范围：${min} – ${max}${unitSuffix}`;
+      hintEl.hidden = false;
+    } else if (min) {
+      hintEl.textContent = `最小值：${min}${unitSuffix}`;
+      hintEl.hidden = false;
+    } else {
+      hintEl.hidden = true;
+    }
+  }
+
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    form.removeEventListener('submit', onSubmit);
+    cancelBtn?.removeEventListener('click', close);
+    modal.removeEventListener('click', onBackdropClick);
+    document.removeEventListener('keydown', onKeyDown);
+    if (activeSettingInputCleanup === close) {
+      activeSettingInputCleanup = null;
+    }
+    modal.classList.add('hidden');
+    returnFocusEl?.focus?.();
+  };
+
+  const onSubmit = (event: Event) => {
+    event.preventDefault();
+    if (!fieldEl.reportValidity()) return;
+    sourceInput.value = fieldEl.value.trim();
+    sourceInput.dispatchEvent(new Event('change', { bubbles: true }));
+    syncSettingInputDisplays();
+    close();
+  };
+
+  const onBackdropClick = (event: MouseEvent) => {
+    if (event.target === modal) close();
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && !modal.classList.contains('hidden')) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
+  };
+
+  activeSettingInputCleanup = close;
+  form.addEventListener('submit', onSubmit);
+  cancelBtn?.addEventListener('click', close);
+  modal.addEventListener('click', onBackdropClick);
+  document.addEventListener('keydown', onKeyDown);
+  modal.classList.remove('hidden');
+  window.requestAnimationFrame(() => {
+    fieldEl.focus();
+    fieldEl.select();
+  });
+}
+
+function setupSettingsRowInteractions() {
+  const settingsRoot = document.getElementById('settings');
+  if (!settingsRoot) return;
+
+  settingsRoot.querySelectorAll<HTMLElement>('.settings-card > .setting-item').forEach(row => {
+    if (row.querySelector('.traffic-scope')) {
+      row.classList.remove('is-row-interactive');
+      return;
+    }
+    const buttons = row.querySelectorAll('button');
+    const interactive = Boolean(
+      row.matches('[data-setting-input-unit]')
+      || row.querySelector('label.switch input[type="checkbox"]')
+      || row.querySelector('.custom-select')
+      || buttons.length === 1,
+    );
+    row.classList.toggle('is-row-interactive', interactive);
+  });
+
+  if (settingsRowInteractionsInitialized) return;
+  settingsRowInteractionsInitialized = true;
+
+  settingsRoot.addEventListener('click', event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (target.closest('button, a, input, select, textarea, label.switch, .custom-select, .custom-select-options, [role="button"]')) {
+      return;
+    }
+    const row = target.closest<HTMLElement>('.setting-item');
+    if (!row || !settingsRoot.contains(row) || row.querySelector('.traffic-scope')) return;
+
+    const switchInput = row.querySelector<HTMLInputElement>('label.switch input[type="checkbox"]');
+    if (switchInput) {
+      if (!switchInput.disabled) switchInput.click();
+      return;
+    }
+
+    const customSelect = row.querySelector<HTMLElement>('.custom-select');
+    if (customSelect) {
+      if (!customSelect.classList.contains('disabled')) {
+        // Stop bubbling so CustomSelect's document-level outside-click handler
+        // does not immediately close the menu opened by the synthetic trigger click.
+        event.preventDefault();
+        event.stopPropagation();
+        customSelect.querySelector<HTMLElement>('.custom-select-trigger')?.click();
+      }
+      return;
+    }
+
+    if (row.matches('[data-setting-input-unit]')) {
+      const unitInput = row.querySelector<HTMLInputElement>('input[type="number"]');
+      if (unitInput && !unitInput.disabled) {
+        const title = row.querySelector<HTMLElement>('.setting-info h4')?.textContent?.trim() || '修改设置';
+        openSettingInputSheet(unitInput, title, row.dataset.settingInputUnit || '');
+      }
+      return;
+    }
+
+    const buttons = Array.from(row.querySelectorAll<HTMLButtonElement>('button')).filter(btn => !btn.hidden);
+    if (buttons.length === 1 && !buttons[0].disabled) {
+      buttons[0].click();
+    }
+  });
 }
 
 const NAV_PAGE_ORDER: Record<string, number> = {
@@ -3743,6 +4271,9 @@ function activatePage(target: string, navTarget = target, navOptions?: { instant
 
   let prevScrollTop = 0;
   if (pageChanged) {
+    if (prevPageId === 'dashboard') {
+      dashboardLayout?.exitEditMode();
+    }
     headerMenus?.closeAll(true);
     pageTransitionSeq += 1;
     clearPageSlideState();
@@ -4031,13 +4562,16 @@ function handleAndroidBack() {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     return true;
   }
-  const visibleModal = document.querySelector<HTMLElement>('.image-captcha-overlay:not(.hidden)')
-    || document.querySelector<HTMLElement>('.config-qr-overlay:not(.hidden)')
-    || document.querySelector<HTMLElement>('.modal-overlay:not(.hidden)');
+  const visibleModal = findTopmostVisibleOverlay();
   if (visibleModal) {
+    if (visibleModal.id === 'tos-modal') {
+      return true;
+    }
     const dismiss = visibleModal.querySelector<HTMLElement>([
       '.basic-sheet-icon-btn.is-close',
       '.config-qr-close',
+      '[data-cancel]',
+      '.modal-close-btn',
       '.config-transfer-dialog [data-cancel]',
       '.image-captcha-overlay:not(.hidden) [data-cancel]',
       '#billing-webvpn-modal [data-cancel]',
@@ -4054,12 +4588,13 @@ function handleAndroidBack() {
       '#router-admin-editor [data-cancel]',
       '#btn-cancel-add',
       '#btn-cancel-edit',
+      '#btn-setting-input-cancel',
       '#btn-cancel-delete',
       '#btn-sec-cancel',
       '#btn-update-cancel',
       '#btn-update-later',
     ].join(','));
-    if (dismiss) {
+    if (dismiss && !dismiss.hasAttribute('disabled')) {
       dismiss.click();
       return true;
     }
@@ -4077,11 +4612,24 @@ function handleAndroidBack() {
     activatePage('dashboard');
     return true;
   }
+  if (activePage === 'dashboard' && dashboardLayout?.exitEditMode()) {
+    return true;
+  }
   return false;
 }
 
 if (IS_ANDROID) {
   window.__handleAndroidBack = handleAndroidBack;
+  const predictiveBack = setupPredictiveBack({
+    handleBack: handleAndroidBack,
+    getActiveSettingsSubpage: () => activeSettingsSubpage,
+    isLogSearchOpen: () => Boolean(headerMenus?.isLogSearchOpen()),
+    isDashboardEditMode: () => Boolean(dashboardLayout?.isEditing()),
+  });
+  window.__predictiveBackStart = predictiveBack.start;
+  window.__predictiveBackProgress = predictiveBack.progress;
+  window.__predictiveBackCancel = predictiveBack.cancel;
+  window.__predictiveBackCommit = predictiveBack.commit;
 }
 
 function setupNavigation() {
@@ -4600,11 +5148,13 @@ function setupEventListeners() {
   settingBalanceThreshold.addEventListener('change', () => {
     const value = Math.max(0, parseFloat(settingBalanceThreshold.value) || 0);
     settingBalanceThreshold.value = String(value);
+    syncSettingInputDisplays();
     saveSetting('bjut_balance_alert_threshold', String(value));
   });
   settingFlowThreshold.addEventListener('change', () => {
     const value = Math.max(0, parseFloat(settingFlowThreshold.value) || 0);
     settingFlowThreshold.value = String(value);
+    syncSettingInputDisplays();
     saveSetting('bjut_flow_alert_threshold', String(value));
   });
   
@@ -4762,9 +5312,14 @@ function setupEventListeners() {
     const val = parseInt((e.target as HTMLInputElement).value, 10);
     if (val >= 5) {
       checkInterval = val;
+      settingCheckInterval.value = String(val);
+      syncSettingInputDisplays();
       saveSetting('bjut_check_interval', checkInterval.toString());
       log('设置', `前台检测间隔设置为 ${val} 秒`);
       startConnectivityCheckLoop();
+    } else {
+      settingCheckInterval.value = String(checkInterval);
+      syncSettingInputDisplays();
     }
   });
 
@@ -4810,22 +5365,29 @@ function setupEventListeners() {
   if (settingCheckIntervalBg) {
     let checkIntervalBg = parseInt(localStorage.getItem('bjut_check_interval_bg') || '60', 10);
     settingCheckIntervalBg.value = checkIntervalBg.toString();
+    syncSettingInputDisplays();
     settingCheckIntervalBg.addEventListener('change', (e) => {
       const val = parseInt((e.target as HTMLInputElement).value, 10);
       if (val >= 5) {
         checkIntervalBg = val;
+        settingCheckIntervalBg.value = String(val);
+        syncSettingInputDisplays();
         saveSetting('bjut_check_interval_bg', checkIntervalBg.toString());
         log('设置', `后台检测间隔设置为 ${val} 秒`);
         startConnectivityCheckLoop();
+      } else {
+        settingCheckIntervalBg.value = String(checkIntervalBg);
+        syncSettingInputDisplays();
       }
     });
   }
 
   // Advanced Settings Events
+  syncMacosOnlyVisibility();
   const settingMacosDock = document.getElementById('setting-macos-dock') as HTMLInputElement;
   if (settingMacosDock) {
     const dockEnabled = localStorage.getItem('bjut_macos_dock') !== 'false';
-    const isMacos = navigator.userAgent.includes('Mac OS X');
+    const isMacos = document.body.classList.contains('is-macos') || navigator.userAgent.includes('Mac OS X');
     settingMacosDock.checked = dockEnabled;
     settingMacosDock.addEventListener('change', async (e) => {
       const enabled = (e.target as HTMLInputElement).checked;
@@ -4841,18 +5403,41 @@ function setupEventListeners() {
     });
   }
 
+  const toggleDashboardFlowCard = () => {
+    if (dashboardLayout?.isEditing()) return;
+    const isTotal = infoFlowCard.classList.contains('is-total-mode');
+    flowCardModeOverride = isTotal ? 'plan' : 'total';
+    renderDashboardTrafficCards();
+  };
+  infoFlowCard.addEventListener('click', toggleDashboardFlowCard);
+  infoFlowCard.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      toggleDashboardFlowCard();
+    }
+  });
+
   const settingMoreOptions = document.getElementById('setting-more-options') as HTMLInputElement;
   const dashboardOverrideOptions = document.getElementById('dashboard-override-options');
   
   if (settingMoreOptions && dashboardOverrideOptions) {
-    const isMoreOptionsEnabled = localStorage.getItem('bjut_more_options') === 'true';
+    const isMoreOptionsEnabled = dashboardLayout
+      ? !dashboardLayout.isWidgetHidden('override-options')
+      : localStorage.getItem('bjut_more_options') === 'true';
+    localStorage.setItem('bjut_more_options', isMoreOptionsEnabled.toString());
     settingMoreOptions.checked = isMoreOptionsEnabled;
-    dashboardOverrideOptions.hidden = !isMoreOptionsEnabled;
+    if (!dashboardLayout) {
+      dashboardOverrideOptions.hidden = !isMoreOptionsEnabled;
+    }
     
     settingMoreOptions.addEventListener('change', (e) => {
       const enabled = (e.target as HTMLInputElement).checked;
       localStorage.setItem('bjut_more_options', enabled.toString());
-      setVisible(dashboardOverrideOptions, enabled);
+      if (dashboardLayout) {
+        dashboardLayout.setWidgetHidden('override-options', !enabled, { silent: true, animate: true });
+      } else {
+        setVisible(dashboardOverrideOptions, enabled);
+      }
       log('设置', `更多控制台选项已${enabled ? '开启' : '关闭'}`);
     });
   }
@@ -4997,12 +5582,57 @@ function setupEventListeners() {
 
   if (settingUpdateChannel) {
     settingUpdateChannel.addEventListener('change', (e) => {
-      const channel = e.target.value;
-      localStorage.setItem('bjut_update_channel', channel);
+      const channel = e.target.value === 'prerelease' ? 'prerelease' : 'release';
+      saveSetting('bjut_update_channel', channel);
       syncSettingsOverviewSummaries();
       log('设置', `更新通道已设置为 ${channel === 'release' ? '正式版' : '预览版'}`);
     });
   }
+  if (settingAutoCheckUpdates) {
+    settingAutoCheckUpdates.addEventListener('change', () => {
+      const enabled = settingAutoCheckUpdates.checked;
+      saveSetting('bjut_auto_check_updates', String(enabled));
+      log('设置', `自动检查更新已${enabled ? '开启' : '关闭'}`);
+    });
+  }
+  if (settingUpdateCheckInterval) {
+    settingUpdateCheckInterval.addEventListener('change', (e) => {
+      const interval = normalizeUpdateCheckInterval(e.target.value);
+      saveSetting('bjut_update_check_interval', interval);
+      const label = interval === 'startup' ? '每次启动' : interval === 'weekly' ? '每周一次' : '每天一次';
+      log('设置', `检查更新频率已设置为 ${label}`);
+    });
+  }
+  document.getElementById('btn-cancel-update-check')?.addEventListener('click', () => {
+    activeUpdateQueryController?.abort();
+  });
+  document.getElementById('btn-update-banner-dismiss')?.addEventListener('click', () => {
+    if (pendingDiscoveredUpdate) {
+      dismissedUpdateBannerKey = `${pendingDiscoveredUpdate.release.tag_name}:${pendingDiscoveredUpdate.update.buildTimestamp ?? ''}`;
+    }
+    const banner = document.getElementById('update-available-banner');
+    if (banner) banner.hidden = true;
+  });
+  const handleOpenDiscoveredUpdate = async () => {
+    if (!pendingDiscoveredUpdate) return;
+    try {
+      await openDiscoveredUpdateDialog(pendingDiscoveredUpdate);
+    } catch (err) {
+      if (String(err).includes('更新包下载已停止')) {
+        document.getElementById('update-modal')?.classList.add('hidden');
+        log('系统', '用户已停止更新包下载', 'info');
+        return;
+      }
+      await customAlert(`检查或安装更新失败：${String(err)}`);
+      log('系统', `更新安装失败: ${String(err)}`, 'error');
+    }
+  };
+  document.getElementById('btn-update-banner-view')?.addEventListener('click', () => {
+    void handleOpenDiscoveredUpdate();
+  });
+  document.getElementById('btn-about-open-update')?.addEventListener('click', () => {
+    void handleOpenDiscoveredUpdate();
+  });
 
   const btnQuitApp = document.getElementById('btn-quit-app');
   if (btnQuitApp) {
@@ -5049,7 +5679,8 @@ function setupEventListeners() {
   if (btnCheckUpdate) {
     btnCheckUpdate.addEventListener('click', async () => {
       if (revealActiveUpdateDownload()) return;
-      const channel = settingUpdateChannel.value;
+      const channel = settingUpdateChannel.value === 'prerelease' ? 'prerelease' : 'release';
+      hasCheckedUpdatesThisSession = true;
       log('系统', `正在检查更新 (通道: ${channel === 'release' ? '正式版' : '预览版'})...`);
       btnCheckUpdate.disabled = true;
       const label = btnCheckUpdate.querySelector('span');
@@ -5059,69 +5690,29 @@ function setupEventListeners() {
         if (!window.__TAURI__) {
           throw new Error('仅应用内支持自动更新');
         }
-        const target = await invoke<UpdateTarget>('get_update_target');
-        const readManifest = (url: string) => invoke<OfficialUpdateManifest>('fetch_official_update_manifest', { url });
-        const includePrereleases = channel !== 'release';
-        let candidate;
-        try {
-          const loaded = await loadGitHubReleases(20);
-          if (loaded.warning) log('系统', loaded.warning, 'info');
-          candidate = await selectCompatibleUpdate(loaded.releases, target, includePrereleases, readManifest);
-          if (!candidate && !loaded.releases.some(release => !release.draft && !release.prerelease && selectUpdateAsset(release.assets, target))) {
-            candidate = await selectOfficialUpdate([], target, false, readManifest);
-          }
-        } catch (apiError) {
-          const tags = includePrereleases
-            ? await invoke<string[]>('fetch_official_release_tags').catch(() => [])
-            : [];
-          candidate = await selectOfficialUpdate(tags, target, includePrereleases, readManifest);
-          log(
-            '系统',
-            `${String(apiError)}；已改用 GitHub 官方发布订阅和签名更新清单`,
-            'info',
-          );
-        }
-        if (!candidate) {
-          await customAlert(`当前通道没有适用于此设备的更新。已安装 v${target.currentVersion}。`);
-          log('系统', `检查更新完毕，未找到适用于 ${target.platform}/${target.arch} 的新构建`);
+        const result = await runCancellableUpdateQuery('正在连接 GitHub 检查更新…', signal =>
+          queryLatestCandidateForChannel(channel, signal, msg => log('系统', msg, 'info')),
+        );
+        localStorage.setItem('bjut_last_update_check_at', String(Math.floor(Date.now() / 1000)));
+        void syncConfigToRust().catch(() => {});
+        if ('candidate' in result && result.candidate === null) {
+          pendingDiscoveredUpdate = null;
+          renderDiscoveredUpdateBanner();
+          await customAlert(`当前通道没有适用于此设备的更新。已安装 v${result.target.currentVersion}。`);
+          log('系统', `检查更新完毕，未找到适用于 ${result.target.platform}/${result.target.arch} 的新构建`);
           return;
         }
-        const { release: latestRelease, asset, update } = candidate;
-        const signedManifest = latestRelease.assets.find(item => item.name === 'latest.json');
-        if (target.platform !== 'android' && !signedManifest) {
-          log('系统', `版本 ${latestRelease.tag_name} 缺少 Tauri 签名更新清单`, 'error');
-        }
-
-        log('系统', `发现${update.sameVersion ? '同版本新构建' : '新版本'} ${latestRelease.tag_name}，匹配安装包 ${asset.name}`, 'success');
-        const installAvailable = target.platform === 'android'
-          || (target.platform !== 'ios' && Boolean(signedManifest));
-        const choice = await showUpdateDialog(latestRelease, target, asset, { installAvailable, ...update });
-        if (!choice) return;
-        if (choice === 'browser') {
-          await openUrl(asset.browser_download_url);
-          log('系统', `已在浏览器打开更新包：${asset.name}`, 'success');
-          return;
-        }
-
-        try {
-          await invoke('download_and_install_update', {
-            url: target.platform === 'android'
-              ? asset.browser_download_url
-              : signedManifest!.browser_download_url,
-            fileName: asset.name,
-          });
-          const progressText = document.getElementById('update-progress-text');
-          if (progressText) progressText.textContent = '系统安装程序已启动，请按系统提示完成安装。';
-          log('系统', `更新包 ${asset.name} 已下载，系统安装程序已启动`, 'success');
-          window.setTimeout(() => document.getElementById('update-modal')?.classList.add('hidden'), 2500);
-        } catch (error) {
-          updateDownloadInProgress = false;
-          updateDownloadPaused = false;
-          setUpdateDownloadControls(false);
-          document.getElementById('update-modal')?.classList.add('hidden');
-          throw error;
-        }
+        const discovered = result as DiscoveredUpdateInfo;
+        pendingDiscoveredUpdate = discovered;
+        dismissedUpdateBannerKey = '';
+        renderDiscoveredUpdateBanner();
+        log('系统', `发现${discovered.update.sameVersion ? '同版本新构建' : '新版本'} ${discovered.release.tag_name}，匹配安装包 ${discovered.asset.name}`, 'success');
+        await openDiscoveredUpdateDialog(discovered);
       } catch (err) {
+        if (isUpdateCheckCancelledError(err)) {
+          log('系统', '已取消检查更新', 'info');
+          return;
+        }
         if (String(err).includes('更新包下载已停止')) {
           document.getElementById('update-modal')?.classList.add('hidden');
           log('系统', '用户已停止更新包下载', 'info');
@@ -5146,12 +5737,18 @@ function setupEventListeners() {
       if (label) label.textContent = '正在查找完整包…';
       try {
         if (!window.__TAURI__) throw new Error('仅应用内支持识别当前设备安装包');
-        const target = await invoke<UpdateTarget>('get_update_target');
-        const currentTag = target.currentVersion.replace(/^v/i, '');
-        const manifestUrl = officialReleaseManifestUrl(currentTag);
-        const manifest = await invoke<OfficialUpdateManifest>('fetch_official_update_manifest', {
-          url: manifestUrl,
+        const { target, manifest } = await runCancellableUpdateQuery('正在查询当前版本完整包…', async signal => {
+          const currentTarget = await invoke<UpdateTarget>('get_update_target');
+          if (signal.aborted) throw new UpdateCheckCancelledError();
+          const currentTag = currentTarget.currentVersion.replace(/^v/i, '');
+          const manifestUrl = officialReleaseManifestUrl(currentTag);
+          const loadedManifest = await invoke<OfficialUpdateManifest>('fetch_official_update_manifest', {
+            url: manifestUrl,
+          });
+          if (signal.aborted) throw new UpdateCheckCancelledError();
+          return { target: currentTarget, manifest: loadedManifest };
         });
+        const currentTag = target.currentVersion.replace(/^v/i, '');
         const release = releaseFromOfficialManifest(manifest, target);
         if (manifest.version.replace(/^v/i, '') !== currentTag) {
           throw new Error(`官方更新清单版本 ${manifest.version} 与当前版本 v${currentTag} 不一致`);
@@ -5189,6 +5786,10 @@ function setupEventListeners() {
         updateDownloadPaused = false;
         setUpdateDownloadControls(false);
         document.getElementById('update-modal')?.classList.add('hidden');
+        if (isUpdateCheckCancelledError(error)) {
+          log('系统', '已取消查找当前版本完整包', 'info');
+          return;
+        }
         if (String(error).includes('更新包下载已停止')) {
           log('系统', '用户已停止完整包下载', 'info');
           return;
@@ -5343,6 +5944,9 @@ function setupEventListeners() {
         restoreString('balanceAlertThreshold', 'bjut_balance_alert_threshold');
         restoreString('flowAlertThreshold', 'bjut_flow_alert_threshold');
         restoreString('vpnCompatibility', 'bjut_vpn_compatibility');
+        restoreString('updateChannel', 'bjut_update_channel');
+        restoreString('autoCheckUpdates', 'bjut_auto_check_updates');
+        restoreString('updateCheckInterval', 'bjut_update_check_interval');
         restoreString('androidNotificationMode', 'bjut_android_notification_mode');
         restoreString('androidNotifyNetworkStatus', 'bjut_android_notify_network_status');
         restoreString('androidNotifyLoginResults', 'bjut_android_notify_login_results');
@@ -5908,7 +6512,7 @@ function renderAccounts() {
       </div>
       <div class="account-right">
         <div class="account-password">
-          <span class="password-text${acc.hasPassword ? '' : ' password-missing'}" style="font-family: monospace; font-size: 0.9rem; color: var(--text-muted); display: inline-block; width: 7.5em; text-align: left;"></span>
+          <span class="password-text${acc.hasPassword ? '' : ' password-missing'}"></span>
           <button class="btn-icon action-toggle-password hide-password" data-index="${index}" title="临时显示密码"${acc.hasPassword ? '' : ' disabled'}><i data-lucide="eye"></i></button>
         </div>
         <div class="account-desktop-actions">
@@ -6099,7 +6703,7 @@ function applyBillingSource(source: BillingSource) {
   const router = source === 'router';
   document.querySelectorAll<HTMLElement>('[data-router-billing-only]').forEach(element=>element.hidden=!router);
   if(!router && activeBillingWorkbenchSection==='upstreams')activateBillingWorkbenchSection('overview');
-  requestAnimationFrame(() => syncLiquidNav({ animate: false }));
+  requestAnimationFrame(() => syncLiquidNav({ animate: true }));
   const bridge = getRouterBillingBridge();
   const webvpn = document.getElementById('btn-billing-webvpn') as HTMLButtonElement | null;
   const direct = document.getElementById('btn-billing-direct') as HTMLButtonElement | null;
@@ -7077,6 +7681,17 @@ function renderBillingCenterData(data: BillingCenterData) {
   syncBillingRecordControls();
   renderBillingRecords();
   renderBillingService(data);
+  syncPortalUserInfoFromBilling(data.account, {
+    balance: data.overview.balance,
+    flow: data.overview.remainingFlow,
+    flowPending: false,
+    usedFlow: data.overview.usedFlow,
+    package: data.service.currentPackage || data.overview.package,
+    packageDetail: data.service.packageDetail || data.overview.packageDetail,
+    billingCycle: data.overview.billingCycle,
+    consumeLimit: data.service.consumeLimit || data.overview.consumeLimit,
+    currentCycleSpend: data.service.currentCycleSpend || data.overview.currentCycleSpend,
+  });
   renderBillingDevices(data);
   renderBillingSecurity(data);
   const messages = [
@@ -7315,6 +7930,8 @@ function billingOverviewToUserInfo(overview: BillingOverview): UserInfo {
     packageDetail: overview.packageDetail,
     usedFlow: overview.usedFlow,
     billingCycle: overview.billingCycle,
+    consumeLimit: overview.consumeLimit,
+    currentCycleSpend: overview.currentCycleSpend,
     updatedAt: overview.updatedAt,
     loginHistory: overview.loginHistory || [],
     onlineSessions: overview.onlineSessions || [],
@@ -7524,6 +8141,8 @@ function renderRechargeBalances(snapshot: RechargeBalanceSnapshot) {
       balance: formatBillingCurrency(snapshot.cardBalance),
       updatedAt: new Date().toISOString(),
     };
+    infoBalance.textContent = portalUserInfoCache.balance || '--';
+    renderDashboardTrafficCards();
     updateTopUpPackageAction();
   }
 }
@@ -8745,6 +9364,112 @@ async function toggleBillingMauth() {
   }
 }
 
+const TRAFFIC_OUTER_CIRCUMFERENCE = 2 * Math.PI * 41;
+const TRAFFIC_INNER_CIRCUMFERENCE = 2 * Math.PI * 30.5;
+
+function setSvgRingProgress(circle: SVGCircleElement | null, circumference: number, progress: number) {
+  if (!circle) return;
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
+  const dashOffset = circumference * (1 - clamped);
+  circle.style.strokeDasharray = circumference.toFixed(2);
+  circle.style.strokeDashoffset = dashOffset.toFixed(2);
+}
+
+function syncPortalUserInfoFromBilling(account: string | null | undefined, patch: Partial<UserInfo>) {
+  if (!account || !portalUserInfoCache || portalUserInfoCache.account !== account) return;
+  portalUserInfoCache = {
+    ...portalUserInfoCache,
+    ...patch,
+  };
+  if (typeof patch.balance === 'string' && patch.balance) {
+    infoBalance.textContent = patch.balance;
+  }
+  renderDashboardTrafficCards();
+  updateTopUpPackageAction();
+}
+
+function renderDashboardTrafficCards() {
+  const source = portalUserInfoCache;
+  const billingMatch = source?.account && billingCenterData?.account === source.account
+    ? billingCenterData
+    : null;
+  const gauge = computeTrafficGaugeState({
+    usedFlow: source?.usedFlow ?? billingMatch?.overview.usedFlow ?? null,
+    remainingFlow: source?.flowPending ? null : (source?.flow ?? billingMatch?.overview.remainingFlow ?? null),
+    balance: source?.balance ?? billingMatch?.overview.balance ?? null,
+    consumeLimit: source?.consumeLimit ?? billingMatch?.service.consumeLimit ?? billingMatch?.overview.consumeLimit ?? null,
+    currentCycleSpend: source?.currentCycleSpend ?? billingMatch?.service.currentCycleSpend ?? billingMatch?.overview.currentCycleSpend ?? null,
+    packageName: source?.package ?? billingMatch?.service.currentPackage ?? billingMatch?.overview.package ?? null,
+    packageDetail: source?.packageDetail ?? billingMatch?.service.packageDetail ?? billingMatch?.overview.packageDetail ?? null,
+  });
+
+  if (!source) {
+    infoFlowLabel.textContent = '套内剩余流量';
+    infoFlow.textContent = infoFlow.textContent && infoFlow.textContent !== '--' ? infoFlow.textContent : '--';
+    infoFlowSub.textContent = '登录后查看';
+    infoFlowCard.setAttribute('aria-pressed', 'false');
+    infoFlowCard.classList.remove('is-total-mode');
+  } else if (source.flowPending && !gauge.hasUsedData) {
+    infoFlowLabel.textContent = '套内剩余流量';
+    infoFlow.textContent = source.flow || '读取中…';
+    infoFlowSub.textContent = '正在同步套餐明细';
+    infoFlowCard.setAttribute('aria-pressed', 'false');
+    infoFlowCard.classList.remove('is-total-mode');
+  } else {
+    const mode: FlowCardDisplayMode = flowCardModeOverride ?? gauge.defaultFlowCardMode;
+    const isTotalMode = mode === 'total';
+    infoFlowLabel.textContent = isTotalMode ? '总剩余流量' : '套内剩余流量';
+    infoFlow.textContent = isTotalMode ? gauge.totalFlowText : gauge.planFlowText;
+    infoFlowSub.textContent = gauge.innerUnlimited
+      ? '不限量套餐'
+      : isTotalMode
+        ? (gauge.planExhausted ? '已自动切换 · 点击查套内' : '点击切换套内剩余')
+        : '点击切换总剩余';
+    infoFlowCard.setAttribute('aria-pressed', String(isTotalMode));
+    infoFlowCard.classList.toggle('is-total-mode', isTotalMode);
+  }
+
+  setSvgRingProgress(trafficGaugeInnerArc, TRAFFIC_INNER_CIRCUMFERENCE, gauge.innerProgress);
+  setSvgRingProgress(trafficGaugeOuterArc, TRAFFIC_OUTER_CIRCUMFERENCE, gauge.outerProgress);
+  if (trafficGaugeCenterValue) trafficGaugeCenterValue.textContent = gauge.centerValueText;
+  if (trafficGaugeCenterLabel) trafficGaugeCenterLabel.textContent = gauge.centerLabelText;
+  if (trafficGaugePlanMeta) trafficGaugePlanMeta.textContent = gauge.innerLegendText;
+  if (trafficGaugeBalanceMeta) trafficGaugeBalanceMeta.textContent = gauge.outerLegendText;
+  if (trafficGaugePackageBadge) {
+    const hasPkg = Boolean(source && gauge.packageLabel);
+    trafficGaugePackageBadge.hidden = !hasPkg;
+    trafficGaugePackageBadge.textContent = hasPkg ? gauge.packageLabel : '';
+  }
+  if (trafficGaugeCard) {
+    trafficGaugeCard.classList.toggle('is-inner-unlimited', gauge.innerUnlimited);
+    trafficGaugeCard.classList.toggle('is-outer-unlimited', gauge.outerUnlimited);
+    trafficGaugeCard.classList.toggle('is-outer-capped', gauge.outerCapped);
+    trafficGaugeCard.classList.toggle('is-plan-exhausted', gauge.planExhausted);
+  }
+}
+
+async function fetchDashboardBillingSnapshotWithFallback(): Promise<{
+  mode: 'snapshot';
+  snapshot: BillingOverview | null;
+} | {
+  mode: 'flow-only';
+  flow: string | null;
+}> {
+  try {
+    const snapshot = await invoke<BillingOverview | null>('get_dashboard_billing_snapshot');
+    if (snapshot !== undefined) {
+      return { mode: 'snapshot', snapshot };
+    }
+  } catch (error) {
+    const text = String(error);
+    if (!/unknown command|unhandled|not implemented|command .+ not found/i.test(text)) {
+      throw error;
+    }
+  }
+  const flow = await invoke<string | null>('get_remaining_flow');
+  return { mode: 'flow-only', flow };
+}
+
 async function updateUserInfo(force = false) {
   userInfoRefreshForce ||= force;
   if (userInfoLoading) {
@@ -8767,21 +9492,27 @@ async function updateUserInfo(force = false) {
     });
     if (requestId !== userInfoRequestId) return;
     if (info) {
+      if (portalUserInfoCache?.account !== info.account) {
+        flowCardModeOverride = null;
+      }
       portalUserInfoCache = info.source === 'portal' ? info : portalUserInfoCache;
       infoAccount.textContent = info.account || '--';
       infoBalance.textContent = info.balance || '--';
-      infoFlow.textContent = info.flow || '--';
       infoAccountLabel.textContent = '当前登录账号';
+      renderDashboardTrafficCards();
       if (info.flowPending) {
         void updateRemainingFlow(requestId, info.account);
       }
     } else if (!portalUserInfoCache) {
+      flowCardModeOverride = null;
       infoAccount.textContent = '--';
       infoBalance.textContent = '--';
       infoFlow.textContent = '--';
       infoAccountLabel.textContent = '当前登录账号';
+      renderDashboardTrafficCards();
     } else {
       infoAccountLabel.textContent = '上次读取账号';
+      renderDashboardTrafficCards();
     }
     syncDashboardAccountActions();
     updateTopUpPackageAction();
@@ -8790,11 +9521,13 @@ async function updateUserInfo(force = false) {
     console.error('Failed to refresh portal user information:', error);
     if (portalUserInfoCache) {
       infoAccountLabel.textContent = '上次读取账号';
+      renderDashboardTrafficCards();
     } else {
       infoAccount.textContent = '--';
       infoBalance.textContent = '--';
       infoFlow.textContent = '--';
       infoAccountLabel.textContent = '当前登录账号';
+      renderDashboardTrafficCards();
     }
     syncDashboardAccountActions();
     updateTopUpPackageAction();
@@ -8809,20 +9542,40 @@ async function updateUserInfo(force = false) {
 
 async function updateRemainingFlow(requestId: number, account: string) {
   try {
-    const flow = await invoke<string | null>('get_remaining_flow');
+    const fetched = await fetchDashboardBillingSnapshotWithFallback();
     if (requestId !== userInfoRequestId || portalUserInfoCache?.account !== account) return;
-    infoFlow.textContent = flow || '未知';
-    if (portalUserInfoCache) {
+    if (fetched.mode === 'snapshot') {
+      const snapshot = fetched.snapshot;
+      if (portalUserInfoCache) {
+        portalUserInfoCache = {
+          ...portalUserInfoCache,
+          balance: snapshot?.balance || portalUserInfoCache.balance,
+          flow: snapshot?.remainingFlow || '未知',
+          flowPending: false,
+          usedFlow: snapshot?.usedFlow ?? portalUserInfoCache.usedFlow,
+          status: snapshot?.status ?? portalUserInfoCache.status,
+          statusReason: snapshot?.statusReason ?? portalUserInfoCache.statusReason,
+          package: snapshot?.package ?? portalUserInfoCache.package,
+          packageDetail: snapshot?.packageDetail ?? portalUserInfoCache.packageDetail,
+          billingCycle: snapshot?.billingCycle ?? portalUserInfoCache.billingCycle,
+          consumeLimit: snapshot?.consumeLimit ?? portalUserInfoCache.consumeLimit,
+          currentCycleSpend: snapshot?.currentCycleSpend ?? portalUserInfoCache.currentCycleSpend,
+        };
+      }
+      if (snapshot?.balance) {
+        infoBalance.textContent = snapshot.balance;
+      }
+    } else if (portalUserInfoCache) {
       portalUserInfoCache = {
         ...portalUserInfoCache,
-        flow: flow || '未知',
+        flow: fetched.flow || '未知',
         flowPending: false,
       };
     }
+    renderDashboardTrafficCards();
     updateTopUpPackageAction();
   } catch (error) {
     if (requestId !== userInfoRequestId || portalUserInfoCache?.account !== account) return;
-    infoFlow.textContent = '未知';
     if (portalUserInfoCache) {
       portalUserInfoCache = {
         ...portalUserInfoCache,
@@ -8830,6 +9583,7 @@ async function updateRemainingFlow(requestId: number, account: string) {
         flowPending: false,
       };
     }
+    renderDashboardTrafficCards();
     log('计费', `套餐剩余流量读取失败，但当前账号和余额已保留：${String(error)}`, 'debug');
   }
 }
@@ -8934,9 +9688,14 @@ async function manualLogin(switchingAccount = false) {
     applyNetworkStatePayload(latestNetwork);
     if (latestNetwork.state === 'Online') networkDetail.textContent = result.message;
     if (switchingAccount) {
+      flowCardModeOverride = null;
+      portalUserInfoCache = null;
       infoAccount.textContent = targetAccount?.user || '--';
       infoBalance.textContent = '读取中…';
       infoFlow.textContent = '读取中…';
+      infoFlowLabel.textContent = '套内剩余流量';
+      infoFlowSub.textContent = '正在切换账号';
+      renderDashboardTrafficCards();
       await customAlert(result.message, '账号切换完成');
     }
     setTimeout(() => void updateUserInfo(true), switchingAccount ? 900 : 2000);
@@ -8984,10 +9743,12 @@ async function logoutCurrentCampusSession() {
       accountUser: currentAccountUser,
     });
     portalUserInfoCache = null;
+    flowCardModeOverride = null;
     userInfoRequestId += 1;
     infoAccount.textContent = '未登录';
     infoBalance.textContent = '--';
     infoFlow.textContent = '--';
+    renderDashboardTrafficCards();
     updateTopUpPackageAction();
     await customAlert(message, '注销完成');
   } catch (error) {

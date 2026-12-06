@@ -21,6 +21,8 @@ pub(crate) struct BillingSnapshot {
     pub package: Option<String>,
     pub package_detail: Option<String>,
     pub billing_cycle: Option<String>,
+    pub consume_limit: Option<String>,
+    pub current_cycle_spend: Option<String>,
     pub updated_at: String,
     pub login_history: Vec<BillingLoginRecord>,
     pub online_sessions: Vec<BillingOnlineSession>,

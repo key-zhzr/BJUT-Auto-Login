@@ -1,12 +1,11 @@
 //! Billing IPC orchestration. Protocol parsing remains in billing/.
 use super::*;
 
-#[tauri::command]
-pub(crate) async fn get_remaining_flow(
+async fn resolve_dashboard_billing_route(
     app: tauri::AppHandle,
-    state: tauri::State<'_, Arc<AppState>>,
-) -> Result<Option<String>, String> {
-    ensure_billing_foreground(&state)?;
+    state: &tauri::State<'_, Arc<AppState>>,
+) -> Result<(VpnCompatibility, Option<crate::PortalRouteContext>), String> {
+    ensure_billing_foreground(state)?;
     let compatibility = {
         let config = state.config.read().unwrap();
         effective_vpn_compatibility(&config)
@@ -19,6 +18,15 @@ pub(crate) async fn get_remaining_flow(
         return Err("无法将剩余流量请求绑定到当前校园 Wi-Fi".to_string());
     }
     let route_context = portal_route_context_from_network(&network)?;
+    Ok((compatibility, route_context))
+}
+
+#[tauri::command]
+pub(crate) async fn get_remaining_flow(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<Option<String>, String> {
+    let (compatibility, route_context) = resolve_dashboard_billing_route(app, &state).await?;
     match tokio::time::timeout(
         std::time::Duration::from_secs(12),
         billing::fetch_current_remaining_flow_via_lgn(compatibility, route_context.as_ref()),
@@ -28,6 +36,24 @@ pub(crate) async fn get_remaining_flow(
         Ok(Ok(flow)) => Ok(flow),
         Ok(Err(error)) => Err(error.user_message()),
         Err(_) => Err("剩余流量读取超过 12 秒".to_string()),
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn get_dashboard_billing_snapshot(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<Option<billing::BillingSnapshot>, String> {
+    let (compatibility, route_context) = resolve_dashboard_billing_route(app, &state).await?;
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        billing::fetch_current_billing_snapshot_via_lgn(compatibility, route_context.as_ref()),
+    )
+    .await
+    {
+        Ok(Ok(snapshot)) => Ok(snapshot),
+        Ok(Err(error)) => Err(error.user_message()),
+        Err(_) => Err("控制台计费概览读取超过 12 秒".to_string()),
     }
 }
 

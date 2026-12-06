@@ -9,10 +9,13 @@ export function loginBillingWebVpn(accounts: {user:string;label:string}[], prefe
     const previous=document.activeElement as HTMLElement|null;
     const overlay=document.createElement('div'); overlay.className='modal-overlay hidden'; overlay.id='billing-webvpn-modal';
     overlay.innerHTML=`<form class="modal-content glass-card config-transfer-dialog" role="dialog" aria-modal="true" aria-labelledby="webvpn-title">
-      <h3 id="webvpn-title">校外访问</h3><p class="transfer-note">登录学校 WebVPN 后继续使用计费功能。</p>
-      <div class="form-group"><label>统一认证账号</label><div class="custom-select" id="webvpn-account" aria-label="统一认证账号"><div class="custom-select-trigger"><span>选择账号</span></div><div class="custom-select-options"></div></div></div>
-      <div class="form-group webvpn-sms" hidden><label for="webvpn-code">短信验证码</label><input id="webvpn-code" type="password" data-sensitive-password inputmode="numeric" maxlength="6" autocomplete="one-time-code"><button type="button" class="btn btn-secondary btn-sm" data-send>发送验证码</button></div>
-      <p class="transfer-note" data-status role="status">使用账号管理中保存的密码。</p><p class="transfer-error" role="alert"></p>
+      <h3 id="webvpn-title">校外访问</h3>
+      <div class="modal-scroll-body">
+        <p class="transfer-note">登录学校 WebVPN 后继续使用计费功能。</p>
+        <div class="form-group"><label>统一认证账号</label><div class="custom-select" id="webvpn-account" aria-label="统一认证账号"><div class="custom-select-trigger"><span>选择账号</span></div><div class="custom-select-options"></div></div></div>
+        <div class="form-group webvpn-sms" hidden><label for="webvpn-code">短信验证码</label><input id="webvpn-code" type="password" data-sensitive-password inputmode="numeric" maxlength="6" autocomplete="one-time-code"><button type="button" class="btn btn-secondary btn-sm" data-send>发送验证码</button></div>
+        <p class="transfer-note" data-status role="status">使用账号管理中保存的密码。</p><p class="transfer-error" role="alert"></p>
+      </div>
       <div class="modal-actions"><button type="button" class="btn btn-secondary" data-restart hidden>重新登录</button><button type="button" class="btn btn-secondary" data-cancel>取消</button><button type="submit" class="btn btn-primary">继续</button></div>
     </form>`;
     const options=overlay.querySelector('.custom-select-options')!;

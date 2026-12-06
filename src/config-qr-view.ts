@@ -9,8 +9,12 @@ function dialog(title: string) {
     ? 'modal-overlay config-qr-overlay'
     : 'modal-overlay config-qr-overlay hidden';
   overlay.innerHTML = `<section class="modal-content config-qr-dialog" role="dialog" aria-modal="true" aria-labelledby="config-qr-title">
-    <h2 id="config-qr-title"></h2><div class="config-qr-body"></div>
-    <p class="config-qr-status" role="status"></p><div class="config-qr-actions"></div>
+    <h2 id="config-qr-title"></h2>
+    <div class="modal-scroll-body">
+      <div class="config-qr-body"></div>
+      <p class="config-qr-status" role="status"></p>
+      <div class="config-qr-actions"></div>
+    </div>
     <button type="button" class="btn btn-secondary config-qr-close">关闭</button></section>`;
   overlay.querySelector('h2')!.textContent = title;
   document.body.append(overlay);

@@ -52,6 +52,7 @@ const COMPACT_FORM_MODAL_IDS = new Set([
   'add-modal',
   'edit-modal',
   'password-prompt-modal',
+  'setting-input-modal',
   'config-transfer-modal',
   'billing-webvpn-modal',
 ]);
@@ -84,6 +85,7 @@ const NATIVE_DISMISS_SELECTOR = [
   '#btn-cancel-add',
   '#btn-cancel-edit',
   '#btn-password-prompt-cancel',
+  '#btn-setting-input-cancel',
   '#btn-router-connect-cancel',
   '#btn-cancel-network-profile',
   '#btn-switch-account-cancel',
@@ -801,6 +803,13 @@ export function setupBasicModals(): void {
   const observedOverlays = new WeakSet<HTMLElement>();
   const slotStates = new WeakMap<HTMLElement, SheetSlotState>();
 
+  const syncActiveModalBodyClass = () => {
+    const anyVisible = Array.from(
+      document.querySelectorAll<HTMLElement>('.modal-overlay:not(.hidden), .image-captcha-overlay:not(.hidden), .config-qr-overlay:not(.hidden)'),
+    ).some(el => el.isConnected && !el.hidden);
+    document.body.classList.toggle('has-active-modal', anyVisible);
+  };
+
   const registerOverlay = (overlay: HTMLElement) => {
     if (!overlay.classList.contains('modal-overlay') || isOnboardingOverlay(overlay)) return;
     knownOverlays.add(overlay);
@@ -811,12 +820,27 @@ export function setupBasicModals(): void {
     if (!observedOverlays.has(overlay)) {
       observedOverlays.add(overlay);
       const content = overlay.querySelector<HTMLElement>('.modal-content');
-      content?.addEventListener('animationend', event => {
-        if (event.target !== content) return;
-        if (event.animationName !== 'basicSheetOpen' && event.animationName !== 'basicModalOpen') return;
+      let settleTimer: number | null = null;
+      const clearSettleTimer = () => {
+        if (settleTimer !== null) {
+          window.clearTimeout(settleTimer);
+          settleTimer = null;
+        }
+      };
+      const markModalSettled = () => {
+        clearSettleTimer();
         if (!overlay.classList.contains('hidden') && !overlay.classList.contains('is-closing')) {
           overlay.classList.add('is-modal-settled');
         }
+      };
+      content?.addEventListener('animationend', event => {
+        if (event.target !== content) return;
+        if (event.animationName !== 'basicSheetOpen' && event.animationName !== 'basicModalOpen') return;
+        markModalSettled();
+      });
+      content?.addEventListener('transitionend', event => {
+        if (event.target !== content || event.propertyName !== 'transform') return;
+        markModalSettled();
       });
       let wasHidden = overlay.classList.contains('hidden');
       const classObserver = new MutationObserver(() => {
@@ -824,14 +848,19 @@ export function setupBasicModals(): void {
         const isHidden = overlay.classList.contains('hidden');
         if (isHidden === wasHidden) return;
         wasHidden = isHidden;
+        clearSettleTimer();
         if (!isHidden) {
           clearDragState(overlay, overlay.querySelector<HTMLElement>('.modal-content'), true);
           syncSheetLayout(overlay, slotStates);
+          if (content && document.body.classList.contains('is-android') && getComputedStyle(content).animationName === 'none') {
+            settleTimer = window.setTimeout(markModalSettled, 310);
+          }
         } else {
           clearDragState(overlay, overlay.querySelector<HTMLElement>('.modal-content'), true);
         }
+        syncActiveModalBodyClass();
       });
-      classObserver.observe(overlay, { attributes: true, attributeFilter: ['class'] });
+      classObserver.observe(overlay, { attributes: true, attributeFilter: ['class', 'hidden'] });
     }
   };
 
@@ -844,26 +873,36 @@ export function setupBasicModals(): void {
       syncSheetLayout(overlay, slotStates);
     }
     document.querySelectorAll<HTMLElement>('.modal-overlay').forEach(registerOverlay);
+    syncActiveModalBodyClass();
   };
 
   syncAll();
 
   const bodyObserver = new MutationObserver(mutations => {
+    let touchedOverlays = false;
     for (const mutation of mutations) {
       for (const node of Array.from(mutation.addedNodes)) {
         if (!(node instanceof HTMLElement)) continue;
-        if (node.classList.contains('modal-overlay')) {
+        if (node.matches('.modal-overlay, .image-captcha-overlay, .config-qr-overlay')) {
+          touchedOverlays = true;
           registerOverlay(node);
         } else {
-          node.querySelectorAll<HTMLElement>('.modal-overlay').forEach(registerOverlay);
+          node.querySelectorAll<HTMLElement>('.modal-overlay').forEach(modal => {
+            touchedOverlays = true;
+            registerOverlay(modal);
+          });
         }
       }
       for (const node of Array.from(mutation.removedNodes)) {
         if (node instanceof HTMLElement && knownOverlays.has(node)) {
+          touchedOverlays = true;
           knownOverlays.delete(node);
+        } else if (node instanceof HTMLElement && node.matches('.image-captcha-overlay, .config-qr-overlay')) {
+          touchedOverlays = true;
         }
       }
     }
+    if (touchedOverlays) syncActiveModalBodyClass();
   });
   bodyObserver.observe(document.body, { childList: true });
 

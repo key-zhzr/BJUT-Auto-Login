@@ -532,6 +532,7 @@
 :root[data-theme="apple27"] .glass-card,
 :root[data-theme="apple27"] .status-card,
 :root[data-theme="apple27"] .account-item,
+:root[data-theme="apple27"] .dashboard-addable-item,
 :root[data-theme="apple27"] .diagnostic-panel,
 :root[data-theme="apple27"] .diagnostic-summary,
 :root[data-theme="apple27"] .log-filters {
@@ -1172,11 +1173,12 @@
   }
 
   :root[data-theme="apple27"] body:not(.is-desktop) .modal-content {
+    --modal-pad-x: 18px;
     width: 100%;
     max-width: 540px;
     max-height: min(90dvh, 760px);
     margin: 0;
-    overflow-y: auto;
+    overflow: hidden;
     border-radius: 18px;
     transform-origin: center bottom;
   }
@@ -1311,11 +1313,16 @@
   }
 }
 
-:root[data-theme="apple27"] body.is-android .custom-select-options,
-:root[data-theme="apple27"] body.is-android .modal-content {
+:root[data-theme="apple27"] body.is-android .custom-select-options {
   background: color-mix(in srgb, var(--apple-elevated) 96%, transparent) !important;
   -webkit-backdrop-filter: blur(16px) saturate(1.2) !important;
   backdrop-filter: blur(16px) saturate(1.2) !important;
+}
+
+:root[data-theme="apple27"] body.is-android .modal-content {
+  background: var(--apple-elevated) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 /* ---------- Scroll indicators and scroll edges ---------- */

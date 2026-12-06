@@ -256,7 +256,7 @@ function isBoxVisible(el: HTMLElement | null): el is HTMLElement {
   return rect.width > 1 && rect.height > 1;
 }
 
-function resolvePrimaryNavActiveTarget(container: HTMLElement): {
+function resolvePrimaryNavActiveTarget(container: HTMLElement, knownTabs?: TabLayoutBox[]): {
   target: HTMLElement | null;
   key: string;
   isParentPill: boolean;
@@ -266,7 +266,9 @@ function resolvePrimaryNavActiveTarget(container: HTMLElement): {
 
   if (isHorizontalMobileDock()) {
     const item = container.querySelector<HTMLElement>('.nav-item.active');
-    if (!isBoxVisible(item)) return { target: null, key: '', isParentPill: false };
+    if (!item || !item.isConnected || item.hidden) return { target: null, key: '', isParentPill: false };
+    const known = knownTabs?.some(entry => entry.element === item && entry.element.isConnected && !entry.element.hidden);
+    if (!known && !isBoxVisible(item)) return { target: null, key: '', isParentPill: false };
     return {
       target: item,
       key: `h:${item.dataset.target || 'active'}`,
@@ -319,7 +321,7 @@ function resolvePrimaryNavActiveTarget(container: HTMLElement): {
   };
 }
 
-function resolveBillingDockActiveTarget(container: HTMLElement): {
+function resolveBillingDockActiveTarget(container: HTMLElement, knownTabs?: TabLayoutBox[]): {
   target: HTMLElement | null;
   key: string;
   isParentPill: boolean;
@@ -328,7 +330,9 @@ function resolveBillingDockActiveTarget(container: HTMLElement): {
     return { target: null, key: '', isParentPill: false };
   }
   const activeBtn = container.querySelector<HTMLElement>('.billing-section-nav-button.active:not([hidden])');
-  if (!isBoxVisible(activeBtn)) return { target: null, key: '', isParentPill: false };
+  if (!activeBtn || !activeBtn.isConnected || activeBtn.hidden) return { target: null, key: '', isParentPill: false };
+  const known = knownTabs?.some(entry => entry.element === activeBtn && entry.element.isConnected && !entry.element.hidden);
+  if (!known && !isBoxVisible(activeBtn)) return { target: null, key: '', isParentPill: false };
   return {
     target: activeBtn,
     key: `bill:${activeBtn.dataset.billingSectionTarget || ''}`,
@@ -336,9 +340,13 @@ function resolveBillingDockActiveTarget(container: HTMLElement): {
   };
 }
 
-function getHorizontalTabs(container: HTMLElement) {
+function getConnectedNonHiddenTabs(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>('.nav-item, .billing-section-nav-button'))
-    .filter(tab => isBoxVisible(tab));
+    .filter(tab => tab.isConnected && !tab.hidden);
+}
+
+function getHorizontalTabs(container: HTMLElement) {
+  return getConnectedNonHiddenTabs(container).filter(tab => isBoxVisible(tab));
 }
 
 function buildStadiumHolePath(
@@ -1203,6 +1211,14 @@ function nowOrTime(time: number): number {
   return time;
 }
 
+function tabsTopologyChanged(state: PillState, visibleTabs: HTMLElement[]): boolean {
+  if (visibleTabs.length !== state.accentTabs.length) return true;
+  for (let i = 0; i < visibleTabs.length; i += 1) {
+    if (state.accentTabs[i]?.element !== visibleTabs[i]) return true;
+  }
+  return false;
+}
+
 function positionPill(state: PillState, animate: boolean) {
   state.syncSeq += 1;
   viewportWidth = window.innerWidth;
@@ -1255,7 +1271,9 @@ function positionPill(state: PillState, animate: boolean) {
     return;
   }
 
-  const resolved = isPrimary ? resolvePrimaryNavActiveTarget(container) : resolveBillingDockActiveTarget(container);
+  const resolved = isPrimary
+    ? resolvePrimaryNavActiveTarget(container, state.accentTabs)
+    : resolveBillingDockActiveTarget(container, state.accentTabs);
   if (!resolved.target) {
     state.cancelPress?.();
     cancelWarmup(state);
@@ -1290,8 +1308,11 @@ function positionPill(state: PillState, animate: boolean) {
     state.accentTabs = [];
   }
   const horizontal = isHorizontalMobileDock();
+  const visibleTabs = horizontal ? getConnectedNonHiddenTabs(container) : [];
+  const topologyChanged = horizontal && tabsTopologyChanged(state, visibleTabs);
   const changed = state.lastKey !== resolved.key;
   const cachedEntry = horizontal
+    && !topologyChanged
     && state.cachedTheme === currentTheme
     && state.dockWidth > 0
     && state.barBox
@@ -1332,6 +1353,7 @@ function positionPill(state: PillState, animate: boolean) {
     const dockResized = Math.abs(bounds.width - state.dockWidth) > 2
       || Math.abs(bounds.height - state.dockHeight) > 2;
     const sizeChanged = dockResized
+      || topologyChanged
       || Math.abs(bounds.width - state.dockWidth) > 1.5
       || Math.abs(bounds.height - state.dockHeight) > 1.5
       || Math.abs(target.width - state.targetWidth) > 1.5
@@ -1358,9 +1380,10 @@ function positionPill(state: PillState, animate: boolean) {
     state.height = target.height;
     state.overscrollX = 0;
     const needsAccentSync = sizeChanged
+      || topologyChanged
       || !wasHorizontal
       || !state.accentTabs.length
-      || state.accentTabs.some(entry => !entry.element.isConnected);
+      || state.accentTabs.some(entry => !entry.element.isConnected || entry.element.hidden);
     if (needsAccentSync) {
       syncAccentLayer(state);
     }
@@ -1388,7 +1411,8 @@ function positionPill(state: PillState, animate: boolean) {
       || state.lift > 0
       || Math.abs(state.barScale) > 0.002
       || Math.hypot(state.pullX, state.pullY) > 0.02
-      || Math.abs(state.x - left) > 0.35;
+      || Math.abs(state.x - left) > 0.35
+      || Math.abs(state.width - target.width) > 0.35;
     if (wasHorizontal && !dockResized && (state.frame || state.lift > 0.002 || (animate && needsSettle))) {
       moveHorizontalPill(state);
     } else {
@@ -1640,7 +1664,7 @@ function attachDragScrub(state: PillState) {
     const canReuseTabs = Boolean(
       state.barBox
       && state.accentTabs.length >= 2
-      && state.accentTabs.every(entry => entry.element.isConnected && !entry.element.hidden),
+      && !tabsTopologyChanged(state, getConnectedNonHiddenTabs(container)),
     );
     if (canReuseTabs && state.barBox) {
       dockLeft = state.barBox.left + state.containerLeftInHost;

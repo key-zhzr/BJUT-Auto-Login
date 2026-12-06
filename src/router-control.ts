@@ -12,6 +12,8 @@ export function setupRouterControl(
   logHooks?: {
     onLogsAvailabilityChange?: (available: boolean) => void;
     onRouterLogsUpdated?: (text: string, errorMessage?: string) => void;
+    onDashboardWidgetAvailabilityChange?: (id: 'router-dashboard' | 'router-device-usage', available: boolean) => void;
+    onLocalHeadingVisibilityChange?: (visible: boolean) => void;
   },
 ): RouterWorkbench {
   const byId=(id:string)=>document.getElementById(id)!;

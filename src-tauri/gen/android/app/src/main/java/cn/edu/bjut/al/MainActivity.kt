@@ -16,6 +16,11 @@ import android.provider.Settings
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -35,6 +40,9 @@ import java.util.Locale
 
 class MainActivity : TauriActivity() {
   private var appWebView: WebView? = null
+  override val handleBackNavigation: Boolean = false
+  @Volatile private var predictiveBackInvokedCallback: OnBackInvokedCallback? = null
+  @Volatile private var legacyBackPressedCallback: OnBackPressedCallback? = null
   @Volatile private var pendingQuickAction: String? = null
   @Volatile private var appThemeDarkOverride: Boolean? = null
   @Volatile private var lastInsetTopDp = 0f
@@ -184,18 +192,62 @@ class MainActivity : TauriActivity() {
       .apply()
     super.onCreate(savedInstanceState)
     acceptQuickAction(intent)
-    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-      override fun handleOnBackPressed() {
-        val webView = appWebView
-        if (webView == null) {
-          moveTaskToBack(true)
-          return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      val callback = object : OnBackAnimationCallback {
+        override fun onBackStarted(backEvent: BackEvent) {
+          val edge = backEvent.swipeEdge
+          appWebView?.evaluateJavascript("window.__predictiveBackStart?.($edge)", null)
         }
-        webView.evaluateJavascript("Boolean(window.__handleAndroidBack?.())") { handled ->
-          if (handled != "true") moveTaskToBack(true)
+
+        override fun onBackProgressed(backEvent: BackEvent) {
+          val progress = backEvent.progress
+          val edge = backEvent.swipeEdge
+          appWebView?.evaluateJavascript("window.__predictiveBackProgress?.($progress, $edge)", null)
+        }
+
+        override fun onBackCancelled() {
+          appWebView?.evaluateJavascript("window.__predictiveBackCancel?.()", null)
+        }
+
+        override fun onBackInvoked() {
+          dispatchPredictiveBackCommit()
         }
       }
-    })
+      predictiveBackInvokedCallback = callback
+      onBackInvokedDispatcher.registerOnBackInvokedCallback(
+        OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+        callback
+      )
+    } else {
+      val callback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackStarted(backEvent: BackEventCompat) {
+          val edge = backEvent.swipeEdge
+          appWebView?.post {
+            appWebView?.evaluateJavascript("window.__predictiveBackStart?.($edge)", null)
+          }
+        }
+
+        override fun handleOnBackProgressed(backEvent: BackEventCompat) {
+          val progress = backEvent.progress
+          val edge = backEvent.swipeEdge
+          appWebView?.post {
+            appWebView?.evaluateJavascript("window.__predictiveBackProgress?.($progress, $edge)", null)
+          }
+        }
+
+        override fun handleOnBackCancelled() {
+          appWebView?.post {
+            appWebView?.evaluateJavascript("window.__predictiveBackCancel?.()", null)
+          }
+        }
+
+        override fun handleOnBackPressed() {
+          dispatchPredictiveBackCommit()
+        }
+      }
+      legacyBackPressedCallback = callback
+      onBackPressedDispatcher.addCallback(this, callback)
+    }
     engineHeartbeatHandler.post(engineHeartbeatRunnable)
     ContextCompat.registerReceiver(
       this,
@@ -205,7 +257,28 @@ class MainActivity : TauriActivity() {
     )
   }
 
+  private fun dispatchPredictiveBackCommit() {
+    val webView = appWebView
+    if (webView == null) {
+      moveTaskToBack(true)
+      return
+    }
+    webView.evaluateJavascript("Boolean(window.__predictiveBackCommit?.() ?? window.__handleAndroidBack?.())") { handled ->
+      if (handled != "true") moveTaskToBack(true)
+    }
+  }
+
   override fun onDestroy() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      predictiveBackInvokedCallback?.let { cb ->
+        try {
+          onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+        } catch (_: Exception) {}
+      }
+      predictiveBackInvokedCallback = null
+    }
+    legacyBackPressedCallback?.remove()
+    legacyBackPressedCallback = null
     keyboardLayoutListener?.let { listener ->
       appWebView?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(listener)
     }
@@ -317,6 +390,12 @@ class MainActivity : TauriActivity() {
     }
     keyboardLayoutListener = listener
     webView.viewTreeObserver.addOnGlobalLayoutListener(listener)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      legacyBackPressedCallback?.let { cb ->
+        cb.remove()
+        onBackPressedDispatcher.addCallback(this, cb)
+      }
+    }
   }
 
   private fun requestForegroundPermissionsInternal() {

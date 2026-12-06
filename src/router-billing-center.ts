@@ -492,10 +492,13 @@ export class RouterBillingCenter implements RouterBillingBridge {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay hidden image-captcha-overlay';
     overlay.innerHTML = `<form class="modal-content glass-card config-transfer-dialog" role="dialog" aria-modal="true">
-      <h3>路由器计费验证码</h3><p class="transfer-note">请填写图片中的验证码。</p>
-      <div class="image-captcha-picture"><img alt="计费验证码"><button type="button" class="btn btn-secondary btn-sm" data-refresh>换一张</button></div>
-      <div class="form-group"><label>验证码<input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="12" required></label></div>
-      <p class="transfer-error" role="alert"></p>
+      <h3>路由器计费验证码</h3>
+      <div class="modal-scroll-body">
+        <p class="transfer-note">请填写图片中的验证码。</p>
+        <div class="image-captcha-picture"><img alt="计费验证码"><button type="button" class="btn btn-secondary btn-sm" data-refresh>换一张</button></div>
+        <div class="form-group"><label>验证码<input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="12" required></label></div>
+        <p class="transfer-error" role="alert"></p>
+      </div>
       <div class="modal-actions"><button type="button" class="btn btn-secondary" data-cancel>取消</button><button type="submit" class="btn btn-primary">继续</button></div>
     </form>`;
     const image = overlay.querySelector('img')!;

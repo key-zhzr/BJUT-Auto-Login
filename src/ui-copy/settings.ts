@@ -25,6 +25,7 @@ export const SETTINGS_COPY = {
     usage: '用量提醒',
     trafficStats: '设备流量统计',
     advanced: '数据与维护',
+    updates: '更新',
   },
   items: {
     'setting-theme': {
@@ -113,6 +114,14 @@ export const SETTINGS_COPY = {
     },
     'setting-update-channel': {
       title: '更新通道',
+      description: '',
+    },
+    'setting-auto-check-updates': {
+      title: '自动检查更新',
+      description: '',
+    },
+    'setting-update-check-interval': {
+      title: '检查频率',
       description: '',
     },
     'setting-log-level': {

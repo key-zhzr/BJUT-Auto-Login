@@ -30,13 +30,22 @@ export function setupKeyboardNavigation() {
   let refreshFrame: number | null = null;
   const refreshModal = () => {
     if (refreshFrame !== null) { cancelAnimationFrame(refreshFrame); refreshFrame = null; }
-    const visible = Array.from(dialogs).filter(node => node.isConnected && !node.hidden && !node.classList.contains('hidden') && node.getClientRects().length > 0);
+    const visible = Array.from(dialogs).filter(
+      node => node.isConnected && !node.hidden && !node.classList.contains('hidden') && node.getClientRects().length > 0,
+    );
     const next = visible[visible.length - 1] || null;
     if (next === modal) return;
     if (next) {
       if (!modal) returnFocus = document.activeElement as HTMLElement;
       modal = next; modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true');
-      if (!modal.contains(document.activeElement)) (focusable(modal)[0] || modal).focus({ preventScroll: true });
+      if (!modal.contains(document.activeElement)) {
+        if (document.body.classList.contains('is-android')) {
+          if (!modal.hasAttribute('tabindex')) modal.tabIndex = -1;
+          modal.focus({ preventScroll: true });
+        } else {
+          (focusable(modal)[0] || modal).focus({ preventScroll: true });
+        }
+      }
     } else { modal = null; if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true }); returnFocus = null; }
   };
   // Only dialog roots change modal visibility. Watching every class/child in

@@ -8,9 +8,10 @@ import './usage-chart.css';
 function confirmUsage(enabled:boolean):Promise<boolean>{
     return new Promise(resolve=>{const {form,close}=presentationDialog('usage-confirm-dialog',enabled?'开启流量统计':'暂停流量统计');let accepted=false;
         const text=document.createElement('p');text.textContent=enabled?'按设置中的统计范围记录设备下载量。是否开启？':'暂停采集，已有历史会保留。是否继续？';
+        const scrollBody=document.createElement('div');scrollBody.className='modal-scroll-body';scrollBody.append(text);
         const actions=document.createElement('div');actions.className='modal-actions';
-        for(const [label,yes] of [['取消',false],[enabled?'开启统计':'暂停统计',true]] as const){const button=document.createElement('button');button.type='button';button.className=yes?'btn btn-primary':'btn btn-secondary';button.textContent=label;button.onclick=()=>{accepted=yes;close();};actions.append(button);}
-        form.addEventListener('presentation-close',()=>resolve(accepted),{once:true});form.append(text,actions);
+        for(const [label,yes] of [['取消',false],[enabled?'开启统计':'暂停统计',true]] as const){const button=document.createElement('button');button.type='button';button.className=yes?'btn btn-primary':'btn btn-secondary';button.textContent=label;if(!yes)button.setAttribute('data-cancel','');button.onclick=()=>{accepted=yes;close();};actions.append(button);}
+        form.addEventListener('presentation-close',()=>resolve(accepted),{once:true});form.append(scrollBody,actions);
     });
 }
 let sequence = 0;
@@ -40,8 +41,13 @@ export class DeviceUsageView {
                 const destination = await invoke<string>('export_billing_csv', {kind: 'usage', csv});
                 if (window.AndroidBridge?.shareExportFile) {window.AndroidBridge.shareExportFile(destination, '流量统计'); return;}
                 const {form, close} = presentationDialog('usage-export-dialog', '已导出');
+                const scrollBody = document.createElement('div'); scrollBody.className = 'modal-scroll-body';
                 const path = document.createElement('p'); path.textContent = destination;
-                const done = document.createElement('button'); done.type = 'button'; done.className = 'btn btn-primary'; done.textContent = '完成'; done.onclick = close; form.append(path, done);
+                scrollBody.append(path);
+                const actions = document.createElement('div'); actions.className = 'modal-actions';
+                const done = document.createElement('button'); done.type = 'button'; done.className = 'btn btn-primary'; done.setAttribute('data-cancel', ''); done.textContent = '完成'; done.onclick = close;
+                actions.append(done);
+                form.append(scrollBody, actions);
             },
         });
     }

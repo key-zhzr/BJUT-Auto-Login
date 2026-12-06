@@ -292,7 +292,7 @@ for(const [platform,width,height] of [['macos',1280,900],['android',390,844]] as
       await panel.screenshot({path:'artifacts.local/traffic-macos-dark.png'});
     }
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(1);
-    await panel.getByRole('button',{name:'暂停统计',exact:true}).click();await page.locator('#usage-confirm-dialog').getByRole('button',{name:'暂停统计',exact:true}).click();await expect(panel.locator('.traffic-content')).toBeHidden();
+    await panel.getByRole('button',{name:'暂停统计',exact:true}).click();await page.locator('#usage-confirm-dialog').getByRole('button',{name:'暂停统计',exact:true}).click();await expect(panel.locator('.traffic-content')).toBeVisible();await expect(panel).toContainText('统计已暂停');await expect(panel.getByRole('button',{name:'开启统计',exact:true})).toBeVisible();
   });
 }
 
@@ -1796,7 +1796,7 @@ test('winui native navigation, settings cards, breadcrumb bar & basic flclash dr
       expandsUpAndDown: menuRect.top < trigger.top - 4 && menuRect.bottom > trigger.bottom + 4,
     };
   });
-  expect(dropdownCheck.menuRadius).toBe('20px');
+  expect(dropdownCheck.menuRadius).toBe('24px');
   expect(dropdownCheck.menuPaddingTop).toBe('8px');
   expect(dropdownCheck.optRadius).toBe('12px');
   expect(dropdownCheck.optBg).toBe('rgba(0, 0, 0, 0)');
@@ -1907,12 +1907,19 @@ test('overscroll rubber-band, scroll position memory & non-adjacent android slid
   expect(overscroll.settledTransform).toBe('');
 
   // Scroll memory: Settings Home <-> Subpage and Dashboard <-> Accounts
+  await page.setViewportSize({width: 390, height: 560});
   const scrollMem = await page.evaluate(async () => {
     const main = document.getElementById('main-content')!;
+    const waitSettled = async () => {
+      const deadline = performance.now() + 900;
+      while (performance.now() < deadline && (main.classList.contains('is-page-sliding') || main.classList.contains('is-nav-settling'))) {
+        await new Promise(requestAnimationFrame);
+      }
+    };
     const targetDashScroll = Math.min(180, Math.max(80, main.scrollHeight - main.clientHeight));
     main.scrollTop = targetDashScroll;
     document.querySelector<HTMLElement>('#nav .nav-item[data-target="settings"]')!.click();
-    await new Promise(r => setTimeout(r, 340));
+    await waitSettled();
     const settingsScrolledTarget = Math.min(150, Math.max(0, main.scrollHeight - main.clientHeight));
     main.scrollTop = settingsScrolledTarget;
     document.querySelector<HTMLElement>('[data-settings-target="appearance"]')!.click();
@@ -1922,7 +1929,7 @@ test('overscroll rubber-band, scroll position memory & non-adjacent android slid
     await new Promise(requestAnimationFrame);
     const restoredSettingsScroll = main.scrollTop;
     document.querySelector<HTMLElement>('#nav .nav-item[data-target="dashboard"]')!.click();
-    await new Promise(r => setTimeout(r, 340));
+    await waitSettled();
     const restoredDashScroll = main.scrollTop;
     return {
       settingsScrolledTarget,
@@ -1936,6 +1943,7 @@ test('overscroll rubber-band, scroll position memory & non-adjacent android slid
   expect(scrollMem.settingsScrolledTarget).toBeGreaterThan(20);
   expect(Math.abs(scrollMem.restoredSettingsScroll - scrollMem.settingsScrolledTarget)).toBeLessThan(2);
   expect(Math.abs(scrollMem.restoredDashScroll - scrollMem.targetDashScroll)).toBeLessThan(2);
+  await page.setViewportSize({width: 390, height: 844});
 
   // Non-adjacent slide survives trailing synthetic click
   await page.locator('#nav .nav-item[data-target="settings"]').click();
@@ -2466,7 +2474,7 @@ test('platform-scoped overscroll, reverse scroll continuation, router modules, s
   expect(desktopCheck.afterBackdrop).toBe('none');
 
   // 2. Android edge-to-edge insets + top header blur + shrinking scrollbar + reverse scroll + router panels
-  await page.setViewportSize({width: 390, height: 844});
+  await page.setViewportSize({width: 390, height: 660});
   await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android');
   await expect(page.locator('#qa-run')).toBeVisible();
   await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
@@ -2474,7 +2482,7 @@ test('platform-scoped overscroll, reverse scroll continuation, router modules, s
 
   await page.locator('#nav .nav-item[data-target="diagnostics"]').click();
   await expect(page.locator('#diagnostics.active')).toBeVisible();
-  await expect(page.locator('#main-content')).not.toHaveClass(/is-page-sliding/, {timeout: 2000});
+  await expect(page.locator('#main-content')).not.toHaveClass(/is-page-sliding|is-nav-settling/, {timeout: 2000});
 
   const androidHeaderAndScrollbar = await page.evaluate(async () => {
     window.__nativeSafeAreaInsets?.(32, 0, 24, 0);
@@ -2603,6 +2611,7 @@ test('platform-scoped overscroll, reverse scroll continuation, router modules, s
   expect(androidHeaderAndScrollbar.touchReverseChildY).toBeGreaterThanOrEqual(-0.2);
   expect(androidHeaderAndScrollbar.settledScale).toBeCloseTo(1, 2);
   expect(androidHeaderAndScrollbar.bottomScale).toBeLessThan(0.88);
+  await page.setViewportSize({width: 390, height: 844});
 
   // 3. Router modules on Dashboard and Accounts participate in overscroll
   await page.locator('#nav .nav-item[data-target="dashboard"]').click();
@@ -3483,7 +3492,7 @@ test('basic theme applies FlClash modal visuals, grouped inset forms, asymmetric
   expect(desktopBasicMetrics).toEqual({
     backdropFilter: 'none',
     contentBackdropFilter: 'none',
-    borderRadius: '26px',
+    borderRadius: '32px',
     firstGroupTopRadius: '18px',
     lastGroupBottomRadius: '18px',
     inputTextAlign: 'right',
@@ -3570,7 +3579,7 @@ test('basic theme applies FlClash modal visuals, grouped inset forms, asymmetric
   });
   expect(mobileSheetMetrics).toEqual({
     dockedToBottom: true,
-    topRadius: '26px',
+    topRadius: '28px',
     bottomRadius: '0px',
     contentBackdropFilter: 'none',
     hasGrabber: true,
@@ -3610,7 +3619,7 @@ test('basic theme applies FlClash modal visuals, grouped inset forms, asymmetric
   });
   expect(deleteAlertGeom).toEqual({
     centeredVertically: true,
-    bottomRadius: '26px',
+    bottomRadius: '32px',
     noGrabber: true,
   });
   await page.screenshot({path: 'test-results/basic-alert-mobile-dark.png'});
@@ -4166,7 +4175,7 @@ test('logs overflow menu chevron alignment during morph, android touch scroll is
 });
 
 test('android mid-page overscroll stays smooth without twitching and basic alert/sheet modals animate cleanly on open, drag, and close', async ({page}) => {
-  await page.setViewportSize({width: 390, height: 844});
+  await page.setViewportSize({width: 390, height: 680});
   await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android&no-router');
   await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
   await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
@@ -4174,7 +4183,7 @@ test('android mid-page overscroll stays smooth without twitching and basic alert
   // 1. Mid-page-to-edge continuous drag on #main-content (#diagnostics)
   await page.locator('#nav .nav-item[data-target="diagnostics"]').first().click();
   await expect(page.locator('#diagnostics.active')).toBeVisible();
-  await page.waitForTimeout(350);
+  await expect(page.locator('#main-content')).not.toHaveClass(/is-page-sliding|is-nav-settling/, {timeout: 2000});
 
   const midOverscroll = await page.evaluate(async () => {
     const main = document.getElementById('main-content')!;
@@ -4209,7 +4218,10 @@ test('android mid-page overscroll stays smooth without twitching and basic alert
       await new Promise(requestAnimationFrame);
       reversedScrollTop = main.scrollTop;
       sendTouch('touchend', 290);
-      await new Promise(r => setTimeout(r, 450));
+      const settleDeadline = performance.now() + 900;
+      while (performance.now() < settleDeadline && card.style.transform) {
+        await new Promise(requestAnimationFrame);
+      }
     }
     return {
       maxScroll,
@@ -4222,6 +4234,7 @@ test('android mid-page overscroll stays smooth without twitching and basic alert
   expect(midOverscroll.bouncedY).toBeGreaterThan(10);
   expect(midOverscroll.reversedScrollTop).toBeGreaterThan(0);
   expect(midOverscroll.settledTransform).toBe('');
+  await page.setViewportSize({width: 390, height: 844});
 
   // 2. Centered #alert-modal on Android triggers basicModalOpen on open and scales down cleanly on close
   await page.locator('#nav .nav-item[data-target="settings"]').first().click();
@@ -4284,10 +4297,11 @@ test('android mid-page overscroll stays smooth without twitching and basic alert
     grabber.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, cancelable: true, pointerId: 41, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y - 40}));
     await new Promise(requestAnimationFrame);
     const pulledUpY = new DOMMatrixReadOnly(getComputedStyle(content).transform).m42;
-    grabber.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, cancelable: true, pointerId: 41, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y + 40}));
+    grabber.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, cancelable: true, pointerId: 41, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y + 22}));
     await new Promise(requestAnimationFrame);
     const pulledDownY = new DOMMatrixReadOnly(getComputedStyle(content).transform).m42;
-    grabber.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, cancelable: true, pointerId: 41, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y + 40}));
+    await new Promise(r2 => setTimeout(r2, 120));
+    grabber.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, cancelable: true, pointerId: 41, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y + 22}));
     await new Promise(r2 => setTimeout(r2, 320));
     return {
       pulledUpY: +pulledUpY.toFixed(1),
@@ -4550,7 +4564,7 @@ test('dual-platform settings: rayburst desktop layout, flclash mobile cards & co
   });
   expect(flclashHome.groupCount).toBe(3);
   expect(flclashHome.outerBg).toBe('rgba(0, 0, 0, 0)');
-  expect(flclashHome.innerRadius).toBe('20px');
+  expect(flclashHome.innerRadius).toBe('26px');
   expect(flclashHome.subTextCount).toBe(0);
   await page.screenshot({path: 'artifacts.local/settings-mobile-home.png'});
 
@@ -4567,6 +4581,43 @@ test('dual-platform settings: rayburst desktop layout, flclash mobile cards & co
 });
 
 test('unified hover has zero upward lift and press animations match FlClash ripple & scale-up', async ({page}) => {
+  const measurePngDiff = async (before: Buffer, during: Buffer) => page.evaluate(
+    async ([b64Before, b64During]) => {
+      const decode = async (b64: string) => {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+        return createImageBitmap(new Blob([bytes], {type: 'image/png'}));
+      };
+      const [imgA, imgB] = await Promise.all([decode(b64Before), decode(b64During)]);
+      const w = Math.min(imgA.width, imgB.width);
+      const h = Math.min(imgA.height, imgB.height);
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(imgA, 0, 0);
+      const dataA = ctx.getImageData(0, 0, w, h).data;
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(imgB, 0, 0);
+      const dataB = ctx.getImageData(0, 0, w, h).data;
+      let maxDelta = 0;
+      let changedPixels = 0;
+      const totalPixels = w * h;
+      for (let i = 0; i < dataA.length; i += 4) {
+        const d = Math.max(
+          Math.abs(dataA[i] - dataB[i]),
+          Math.abs(dataA[i + 1] - dataB[i + 1]),
+          Math.abs(dataA[i + 2] - dataB[i + 2]),
+        );
+        if (d > maxDelta) maxDelta = d;
+        if (d >= 4) changedPixels += 1;
+      }
+      return {maxDelta, changedRatio: totalPixels > 0 ? changedPixels / totalPixels : 0};
+    },
+    [before.toString('base64'), during.toString('base64')],
+  );
+
   await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
   await page.setViewportSize({width: 1280, height: 800});
   await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=macos');
@@ -4580,19 +4631,45 @@ test('unified hover has zero upward lift and press animations match FlClash ripp
   const hoverTy = hoverTransform === 'none' ? 0 : new DOMMatrixReadOnly(hoverTransform).m42;
   expect(hoverTy).toBeGreaterThanOrEqual(0);
 
-  // 2. Pointerdown on standard button spawns FlClash circular ripple without shrinking host
+  // 2. Pointerdown on desktop nav item spawns visibly composited InkSparkle without shrinking host,
+  //    while standard button plays ElasticPress spring scale-up + pointer-follow displacement.
+  const navItem = page.locator('#nav .nav-item[data-target="accounts"]').first();
+  const navBox = await navItem.boundingBox();
+  await page.mouse.move(navBox!.x + navBox!.width * 0.4, navBox!.y + navBox!.height * 0.5);
+  const navBefore = await navItem.screenshot();
+  await page.mouse.down();
+  await page.waitForTimeout(140);
+  const sparkleState = await navItem.evaluate(el => ({
+    sparkleHost: el.querySelector(':scope > .press-ripple-host')?.getAttribute('data-press-effect'),
+    canvasCount: el.querySelectorAll(':scope > .press-ripple-host > .press-sparkle-canvas').length,
+    activeTransform: getComputedStyle(el).transform,
+  }));
+  const navDuring = await navItem.screenshot();
+  await page.mouse.up();
+  const navDiff = await measurePngDiff(navBefore, navDuring);
+  expect(sparkleState.sparkleHost).toBe('sparkle');
+  expect(sparkleState.canvasCount).toBe(1);
+  expect(sparkleState.activeTransform).toBe('none');
+  expect(navDiff.maxDelta).toBeGreaterThanOrEqual(12);
+  expect(navDiff.changedRatio).toBeGreaterThanOrEqual(0.08);
+  await page.locator('#nav .nav-item[data-target="dashboard"]').first().click();
+
   const box = await loginBtn.boundingBox();
   await page.mouse.move(box!.x + box!.width * 0.3, box!.y + box!.height * 0.5);
   await page.mouse.down();
-  const rippleState = await loginBtn.evaluate(el => ({
-    waveCount: el.querySelectorAll(':scope > .press-ripple-host > .press-ripple-wave').length,
-    activeTransform: getComputedStyle(el).transform,
-  }));
+  await page.waitForTimeout(70);
+  await page.mouse.move(box!.x + box!.width * 0.3 + 22, box!.y + box!.height * 0.5);
+  await page.waitForTimeout(80);
+  const elasticState = await loginBtn.evaluate(el => {
+    const m = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+    return { scaleX: m.a, translateX: m.e, pressEffect: el.dataset.pressEffect };
+  });
   await page.mouse.up();
-  expect(rippleState.waveCount).toBe(1);
-  expect(rippleState.activeTransform).toBe('none');
+  expect(elasticState.pressEffect).toBe('elastic');
+  expect(elasticState.scaleX).toBeGreaterThan(1.02);
+  expect(elasticState.translateX).toBeGreaterThan(0.5);
 
-  // 3. Scale-up press rule active on circular button & switch thumb widens on press
+  // 3. Scale-up press rule active on circular button
   await page.locator('#nav [data-target="accounts"]').first().click();
   const addBtn = page.locator('#btn-show-add');
   const addBox = await addBtn.boundingBox();
@@ -4604,15 +4681,102 @@ test('unified hover has zero upward lift and press animations match FlClash ripp
   await page.mouse.up();
   expect(scaleUpActive).toBeGreaterThan(1.02);
 
-  // 4. Reduced motion skips spawning ripples
+  // 4. Reduced motion skips spawning sparkle/elastic effects
   await page.emulateMedia({reducedMotion: 'reduce'});
   await page.locator('#nav [data-target="dashboard"]').first().click();
   const reducedBox = await loginBtn.boundingBox();
   await page.mouse.move(reducedBox!.x + reducedBox!.width * 0.5, reducedBox!.y + reducedBox!.height * 0.5);
   await page.mouse.down();
-  const reducedWaveCount = await loginBtn.evaluate(el => el.querySelectorAll('.press-ripple-wave').length);
+  const reducedCount = await loginBtn.evaluate(el => ({
+    canvases: el.querySelectorAll('.press-sparkle-canvas').length,
+    pressEffect: el.dataset.pressEffect ?? '',
+  }));
   await page.mouse.up();
-  expect(reducedWaveCount).toBe(0);
+  expect(reducedCount).toEqual({canvases: 0, pressEffect: ''});
+
+  // 5. Android mobile light-mode InkSparkle renders visibly on Settings rows & About flat check-update row
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'basic';
+    document.documentElement.dataset.colorScheme = 'light';
+  });
+  await page.locator('#nav .nav-item[data-target="settings"]').first().click();
+  await expect(page.locator('#settings-home')).toBeVisible();
+  await page.waitForTimeout(260);
+
+  const settingsRow = page.locator('#settings-home .settings-nav-item[data-settings-target="appearance"]');
+  const rowBox = await settingsRow.boundingBox();
+  await page.mouse.move(rowBox!.x + rowBox!.width * 0.35, rowBox!.y + rowBox!.height * 0.5);
+  const rowBefore = await settingsRow.screenshot();
+  await page.mouse.down();
+  await page.waitForTimeout(140);
+  const rowCanvasCount = await settingsRow.locator(':scope > .press-ripple-host > .press-sparkle-canvas').count();
+  const rowDuring = await settingsRow.screenshot();
+  await page.mouse.move(4, 4);
+  await page.mouse.up();
+  const rowDiff = await measurePngDiff(rowBefore, rowDuring);
+  expect(rowCanvasCount).toBe(1);
+  expect(rowDiff.maxDelta).toBeGreaterThanOrEqual(12);
+  expect(rowDiff.changedRatio).toBeGreaterThanOrEqual(0.08);
+
+  await page.locator('#settings-home [data-settings-target="about"]').click();
+  await expect(page.locator('#settings-about')).toBeVisible();
+  await page.waitForTimeout(280);
+  const aboutBtn = page.locator('#settings-about .settings-about-actions > #btn-check-update');
+  await aboutBtn.scrollIntoViewIfNeeded();
+  const aboutBox = await aboutBtn.boundingBox();
+  await page.mouse.move(aboutBox!.x + aboutBox!.width * 0.35, aboutBox!.y + aboutBox!.height * 0.5);
+  const aboutBefore = await aboutBtn.screenshot();
+  await page.mouse.down();
+  await page.waitForTimeout(140);
+  const aboutCanvasCount = await aboutBtn.locator(':scope > .press-ripple-host > .press-sparkle-canvas').count();
+  const aboutDuring = await aboutBtn.screenshot();
+  await page.mouse.move(4, 4);
+  await page.mouse.up();
+  const aboutDiff = await measurePngDiff(aboutBefore, aboutDuring);
+  expect(aboutCanvasCount).toBe(1);
+  expect(aboutDiff.maxDelta).toBeGreaterThanOrEqual(12);
+  expect(aboutDiff.changedRatio).toBeGreaterThanOrEqual(0.08);
+
+  // 6. Collapsible <details > summary> panels bleed flush to card radius so InkSparkle never clips as an inset square
+  await page.locator('#btn-settings-back').click();
+  await page.locator('#nav .nav-item[data-target="diagnostics"]').first().click();
+  await expect(page.locator('#diagnostics')).toHaveClass(/active/);
+  await page.waitForTimeout(260);
+  const healthCard = page.locator('#account-health-panel');
+  const healthSummary = healthCard.locator('> summary');
+  await healthSummary.scrollIntoViewIfNeeded();
+  const healthMetrics = await healthCard.evaluate(card => {
+    const summary = card.querySelector(':scope > summary') as HTMLElement;
+    const cardRect = card.getBoundingClientRect();
+    const sumRect = summary.getBoundingClientRect();
+    const cardCs = getComputedStyle(card);
+    const sumCs = getComputedStyle(summary);
+    return {
+      leftDelta: Math.abs(sumRect.left - cardRect.left),
+      rightDelta: Math.abs(sumRect.right - cardRect.right),
+      topDelta: Math.abs(sumRect.top - cardRect.top),
+      cardRadius: cardCs.borderTopLeftRadius,
+      summaryRadius: sumCs.borderTopLeftRadius,
+    };
+  });
+  expect(healthMetrics.leftDelta).toBeLessThanOrEqual(1.5);
+  expect(healthMetrics.rightDelta).toBeLessThanOrEqual(1.5);
+  expect(healthMetrics.topDelta).toBeLessThanOrEqual(1.5);
+  expect(parseFloat(healthMetrics.summaryRadius)).toBeGreaterThan(8);
+  expect(healthMetrics.summaryRadius).toBe(healthMetrics.cardRadius);
+  const sumBox = await healthSummary.boundingBox();
+  await page.mouse.move(sumBox!.x + sumBox!.width * 0.35, sumBox!.y + sumBox!.height * 0.5);
+  await page.mouse.down();
+  await page.waitForTimeout(140);
+  const sumCanvasCount = await healthSummary.locator(':scope > .press-ripple-host > .press-sparkle-canvas').count();
+  await page.mouse.move(4, 4);
+  await page.mouse.up();
+  expect(sumCanvasCount).toBe(1);
 });
 
 test('onboarding preserves progress on page via floating resume bar and uses GPU-composited transitions on Android', async ({page}) => {
@@ -4786,4 +4950,425 @@ test('onboarding preserves progress on page via floating resume bar and uses GPU
   });
   expect(mobileBarGeom).toEqual({aboveNav: true, fitsWidth: true});
   await page.screenshot({path: 'artifacts.local/onboarding-android-paused.png'});
+});
+
+test('dropdown carried-press slop, Android readable option widths, and short-page immediate overscroll', async ({page}) => {
+  // Desktop click with tiny 8px jitter must not pick option immediately via carried-press
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=macos');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await page.locator('#nav [data-target="settings"]').first().click();
+  await page.locator('[data-settings-target="security"]').click();
+  const vpnSelect = page.locator('#setting-vpn-compatibility');
+  const trigBox = await vpnSelect.locator('.custom-select-trigger').boundingBox();
+  await page.mouse.move(trigBox!.x + trigBox!.width / 2, trigBox!.y + trigBox!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(trigBox!.x + trigBox!.width / 2 + 5, trigBox!.y + trigBox!.height / 2 + 6);
+  await page.mouse.up();
+  await expect(vpnSelect.getByRole('listbox')).toBeVisible();
+  await expect(vpnSelect).toContainText('高兼容');
+  await page.keyboard.press('Escape');
+
+  // Android narrow viewport: notification mode & VPN options expand without clipping/truncation,
+  // and short Advanced page has zero phantom vertical scroll
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await page.locator('#nav [data-target="settings"]').first().click();
+  await page.locator('[data-settings-target="advanced"]').click();
+  await page.waitForTimeout(260);
+  const shortAdvancedSlack = await page.evaluate(() => {
+    const main = document.getElementById('main-content')!;
+    const sub = document.querySelector<HTMLElement>('[data-settings-subpage="advanced"]')!;
+    const bottomDock = document.getElementById('nav')!;
+    return sub.getBoundingClientRect().bottom <= bottomDock.getBoundingClientRect().top + 10
+      ? Math.max(0, main.scrollHeight - main.clientHeight)
+      : 0;
+  });
+  expect(shortAdvancedSlack).toBeLessThanOrEqual(4);
+  await page.locator('#btn-settings-back').click();
+
+  await page.locator('[data-settings-target="security"]').click();
+  await page.locator('#setting-vpn-compatibility .custom-select-trigger').click();
+  await page.waitForTimeout(340);
+  const vpnWidth = await page.locator('#setting-vpn-compatibility .custom-select-options').evaluate(el => ({
+    width: el.getBoundingClientRect().width,
+    fitViewport: el.getBoundingClientRect().right <= window.innerWidth - 6,
+  }));
+  expect(vpnWidth.width).toBeGreaterThanOrEqual(190);
+  expect(vpnWidth.fitViewport).toBe(true);
+  await page.locator('#setting-vpn-compatibility .custom-option.selected').click();
+
+  await page.locator('#btn-settings-back').click();
+  await page.locator('[data-settings-target="notifications-usage"]').click();
+  await page.locator('#setting-android-notification-mode .custom-select-trigger').click();
+  await page.waitForTimeout(340);
+  const notifMetrics = await page.locator('#setting-android-notification-mode .custom-select-options').evaluate(el => {
+    const options = Array.from(el.querySelectorAll<HTMLElement>('.custom-option'));
+    return {
+      menuW: el.getBoundingClientRect().width,
+      clipped: options.some(o => o.scrollWidth > o.clientWidth + 2),
+    };
+  });
+  expect(notifMetrics.menuW).toBeGreaterThanOrEqual(190);
+  expect(notifMetrics.clipped).toBe(false);
+});
+
+test('platform gating, pinned modal footers, custom tray file picker, updates relocation & query cancel, billing droplet, and predictive back', async ({page}) => {
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.hostname === '127.0.0.1') return route.continue();
+    if (url.hostname === 'api.github.com') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{
+          tag_name: 'v9.9.9',
+          name: 'v9.9.9',
+          body: '更新说明内容',
+          html_url: 'https://github.com/key-zhzr/BJUT-Auto-Login/releases/tag/v9.9.9',
+          prerelease: false,
+          draft: false,
+          assets: [{
+            name: 'BJUT-Auto-Login_9.9.9_Android_arm64.apk',
+            browser_download_url: 'https://github.com/key-zhzr/BJUT-Auto-Login/releases/download/v9.9.9/BJUT-Auto-Login_9.9.9_Android_arm64.apk',
+            size: 2048000,
+          }],
+        }]),
+      });
+    }
+    return route.abort();
+  });
+
+  // 1. Windows hides macOS Dock toggle & uses custom tray file picker with wide modal + pinned footer
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=windows');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await page.locator('#nav [data-target="settings"]').first().click();
+  await page.locator('[data-settings-target="appearance"]').click();
+  await expect(page.locator('#setting-macos-dock').locator('xpath=ancestor::div[contains(@class,"setting-item")]')).toBeHidden();
+  await page.locator('#btn-tray-preferences').click();
+  const trayDialog = page.locator('#tray-preferences-dialog');
+  await expect(trayDialog).toBeVisible();
+  await expect(trayDialog).toHaveClass(/is-modal-settled/, {timeout: 2000});
+  const trayLayout = await trayDialog.evaluate(el => {
+    const content = el.querySelector<HTMLElement>('.modal-content')!;
+    const actions = el.querySelector<HTMLElement>('.modal-actions')!;
+    const footerRect = actions.getBoundingClientRect();
+    const fileInputs = Array.from(content.querySelectorAll<HTMLInputElement>('input[type="file"]'));
+    const customInputs = fileInputs.filter(inp => inp.classList.contains('custom-file-input'));
+    const customInputsHidden = customInputs.length > 0 && customInputs.length === fileInputs.length && customInputs.every(inp => {
+      const r = inp.getBoundingClientRect();
+      return r.width <= 1 || getComputedStyle(inp).opacity === '0';
+    });
+    const pickButtons = content.querySelectorAll('[data-pick-file]').length;
+    const macosTitleGroup = content.querySelector('select[name="title"]')?.closest('.form-group') as HTMLElement | null;
+    return {
+      width: content.getBoundingClientRect().width,
+      footerInsideViewport: footerRect.bottom <= window.innerHeight + 1 && footerRect.height > 20,
+      customInputsHidden,
+      pickButtons,
+      customPickerCount: content.querySelectorAll('.custom-file-picker').length,
+      macosTextRowHidden: macosTitleGroup ? (macosTitleGroup.hidden || getComputedStyle(macosTitleGroup).display === 'none') : false,
+    };
+  });
+  expect(trayLayout.width).toBeGreaterThanOrEqual(460);
+  expect(trayLayout.footerInsideViewport).toBe(true);
+  expect(trayLayout.customInputsHidden).toBe(true);
+  expect(trayLayout.pickButtons).toBeGreaterThan(0);
+  expect(trayLayout.customPickerCount).toBeGreaterThan(0);
+  expect(trayLayout.macosTextRowHidden).toBe(true);
+  await trayDialog.locator('.modal-actions button', {hasText: '取消'}).click();
+  await expect(trayDialog).toBeHidden();
+
+  // Verify update channel moved to About & auto-update settings exist there, plus query-phase cancel
+  await page.locator('[data-settings-target="advanced"]').click();
+  await expect(page.locator('[data-settings-subpage="advanced"] #setting-update-channel')).toHaveCount(0);
+  await page.locator('[data-settings-target="about"]').click();
+  await expect(page.locator('[data-settings-subpage="about"] #setting-update-channel')).toBeVisible();
+  await expect(page.locator('[data-settings-subpage="about"] #setting-auto-check-updates')).toBeAttached();
+  await expect(page.locator('[data-settings-subpage="about"] #setting-update-check-interval')).toBeVisible();
+
+  let releaseGitHubRoute: (() => void) | null = null;
+  await page.route('https://api.github.com/**', route => {
+    const promise = new Promise<void>(resolve => {
+      releaseGitHubRoute = resolve;
+    });
+    void promise.then(() => route.fulfill({status: 200, contentType: 'application/json', body: '[]'}).catch(() => {}));
+  }, {times: 1});
+  await page.locator('#btn-check-update').click();
+  const progressRow = page.locator('#update-check-progress-row');
+  await expect(progressRow).toBeVisible();
+  const progressAboveActions = await page.evaluate(() => {
+    const row = document.getElementById('update-check-progress-row')?.getBoundingClientRect();
+    const actions = document.querySelector('#settings-about .settings-about-actions')?.getBoundingClientRect();
+    if (!row || !actions) return null;
+    return {
+      above: row.bottom <= actions.top + 24,
+      inViewport: row.top >= 0 && row.bottom <= window.innerHeight + 1,
+    };
+  });
+  expect(progressAboveActions).toEqual({above: true, inViewport: true});
+  await page.locator('#btn-cancel-update-check').click();
+  await expect(progressRow).toBeHidden();
+  await expect(page.locator('#alert-modal')).toBeHidden();
+  (releaseGitHubRoute as (() => void) | null)?.();
+
+  // 2. Android: auto-update banner, button wrapping on narrow update modal, billing source droplet swap, & predictive back
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android&auto-update-due');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await expect(page.locator('#update-available-banner')).toBeVisible({timeout: 8000});
+  await page.locator('#btn-update-banner-view').click();
+  await expect(page.locator('#update-modal')).toBeVisible();
+  await expect(page.locator('#update-modal')).toHaveClass(/is-modal-settled/, {timeout: 2000});
+  const updateBtnsFit = await page.locator('#update-modal #update-modal-actions').evaluate(el =>
+    Array.from(el.querySelectorAll<HTMLElement>('button:not([hidden])')).every(btn => {
+      const r = btn.getBoundingClientRect();
+      return r.right <= window.innerWidth + 1 && r.left >= 0 && r.bottom <= window.innerHeight + 1 && btn.scrollWidth <= btn.clientWidth + 2;
+    }),
+  );
+  expect(updateBtnsFit).toBe(true);
+  await page.screenshot({path: 'artifacts.local/update-modal-android.png'});
+  await page.locator('#btn-update-cancel').click();
+
+  // Connect mock router so Billing Center opens in Router source (6 tabs, Overview = 2/6), then switch to Local (5 tabs, Overview = 1/5)
+  await page.locator('#btn-router-auto-connect').click();
+  await expect(page.locator('#router-connect-modal')).toBeVisible();
+  await page.locator('#router-password').fill('synthetic-router-password');
+  await page.locator('#router-connect-modal button[type="submit"]').click();
+  await expect(page.locator('#confirm-modal')).toBeVisible();
+  await page.locator('#btn-confirm-ok').click();
+  await expect(page.locator('#router-connected')).toBeVisible();
+
+  // Billing source switch updates droplet position/size (Local 1/5 -> Router 2/6 -> Local 1/5)
+  await page.locator('#btn-open-billing').click();
+  await expect(page.locator('#billing-center')).toBeVisible();
+  await expect(page.locator('#btn-billing-source-router')).toBeVisible();
+  await page.locator('#btn-billing-source-router').click();
+  await expect(page.locator('#btn-billing-source-router')).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(450);
+  const readBillingPill = () => page.locator('.billing-mobile-nav').evaluate(nav => {
+    const pill = nav.querySelector<HTMLElement>('.nav-liquid-pill')!.getBoundingClientRect();
+    const tab = nav.querySelector<HTMLElement>('.billing-section-nav-button.active:not([hidden])')!.getBoundingClientRect();
+    return { left: pill.left, width: pill.width, tabLeft: tab.left, tabWidth: tab.width };
+  });
+  const dropletBefore = await readBillingPill();
+  expect(Math.abs(dropletBefore.left - dropletBefore.tabLeft)).toBeLessThanOrEqual(2);
+  expect(Math.abs(dropletBefore.width - dropletBefore.tabWidth)).toBeLessThanOrEqual(2);
+  await page.locator('#btn-billing-source-local').click();
+  await expect(page.locator('#btn-billing-source-local')).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(450);
+  const dropletLocalOverview = await readBillingPill();
+  expect(Math.abs(dropletLocalOverview.left - dropletLocalOverview.tabLeft)).toBeLessThanOrEqual(2);
+  expect(Math.abs(dropletLocalOverview.width - dropletLocalOverview.tabWidth)).toBeLessThanOrEqual(2);
+  expect(dropletLocalOverview.left).toBeLessThan(dropletBefore.left - 15);
+  expect(dropletLocalOverview.width).toBeGreaterThan(dropletBefore.width + 4);
+
+  // Predictive Back: root #dashboard excluded, non-root scrubbed & committed
+  await expect.poll(async () => page.evaluate(() => window.__predictiveBackCommit?.() ?? false)).toBe(true);
+  await expect(page.locator('#dashboard')).toHaveClass(/active/);
+  const rootBack = await page.evaluate(() => window.__predictiveBackStart?.(0));
+  expect(rootBack).toBe(false);
+
+  await page.locator('#nav [data-target="accounts"]').first().click();
+  await page.waitForTimeout(250);
+  const started = await page.evaluate(() => {
+    const ok = window.__predictiveBackStart?.(0) ?? false;
+    window.__predictiveBackProgress?.(0.55, 0);
+    return {
+      ok,
+      underlayVisible: document.getElementById('dashboard')?.classList.contains('is-predictive-underlay') ?? false,
+      fgShift: new DOMMatrixReadOnly(getComputedStyle(document.getElementById('accounts')!).transform).m41,
+    };
+  });
+  expect(started.ok).toBe(true);
+  expect(started.underlayVisible).toBe(true);
+  expect(started.fgShift).toBeGreaterThan(5);
+  await page.evaluate(() => window.__predictiveBackCommit?.());
+  await expect(page.locator('#dashboard')).toHaveClass(/active/);
+
+  // 3. Android Settings: full-row toggle click & borderless numeric row opening #setting-input-modal Bottom Sheet
+  await page.locator('#nav [data-target="settings"]').first().click();
+  await expect(page.locator('#settings-home')).toBeVisible();
+  await page.locator('[data-settings-target="automation"]').click();
+  await expect(page.locator('[data-settings-subpage="automation"]')).toBeVisible();
+  await page.waitForTimeout(260);
+
+  const autoLoginToggle = page.locator('#setting-auto-login');
+  const beforeChecked = await autoLoginToggle.isChecked();
+  const autoLoginRowLabel = page.locator('.setting-item:has(#setting-auto-login) .setting-info h4');
+  await autoLoginRowLabel.click();
+  await expect.poll(() => autoLoginToggle.isChecked()).toBe(!beforeChecked);
+  await autoLoginRowLabel.click();
+  await expect.poll(() => autoLoginToggle.isChecked()).toBe(beforeChecked);
+
+  const checkIntervalRow = page.locator('.setting-item:has(#setting-check-interval)');
+  await expect(page.locator('#setting-check-interval')).toBeHidden();
+  await checkIntervalRow.locator('.setting-info h4').click();
+  const inputModal = page.locator('#setting-input-modal');
+  await expect(inputModal).toBeVisible();
+  await expect(inputModal).toHaveClass(/is-modal-settled/, {timeout: 2000});
+  const sheetLayout = await inputModal.evaluate(() => {
+    const field = document.getElementById('setting-input-modal-field')!.getBoundingClientRect();
+    const hint = document.getElementById('setting-input-modal-hint')!.getBoundingClientRect();
+    return {
+      fieldWidth: field.width,
+      hintBelowField: hint.top >= field.bottom - 2,
+      hintHeight: hint.height,
+    };
+  });
+  expect(sheetLayout.fieldWidth).toBeGreaterThanOrEqual(80);
+  expect(sheetLayout.hintBelowField).toBe(true);
+  expect(sheetLayout.hintHeight).toBeLessThanOrEqual(30);
+  await page.locator('#setting-input-modal-field').fill('25');
+  await page.locator('#btn-setting-input-save').click();
+  await expect(inputModal).toBeHidden();
+  await expect(page.locator('#setting-check-interval')).toHaveValue('25');
+  await expect(checkIntervalRow.locator('.setting-value-text')).toHaveText('25 秒');
+});
+
+test('12-scenario perf suite runs cleanly on Android simulation', async ({page}) => {
+  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/perf-suite.html?platform=android');
+  await page.waitForFunction(() => Boolean(window.__PERF_SUITE_READY__), null, {timeout: 15000});
+  const results = await page.evaluate(async () =>
+    window.__runPerfSuite?.(['3-bottom-sheet-open-close', '6-custom-select-morph', '9-predictive-back-scrub', '11-account-password-toggle']),
+  );
+  expect(Array.isArray(results)).toBe(true);
+  expect(results!.length).toBe(4);
+  for (const item of results!) {
+    expect(item.frames).toBeGreaterThan(5);
+    expect(item.fps).toBeGreaterThan(0);
+  }
+});
+
+test('dual-ring traffic gauge, 2-column compact cards, flow toggle, and overage auto-switch', async ({page}) => {
+  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await page.setViewportSize({width: 390, height: 844});
+
+  // 1. In-plan quota remaining: 2x2 half-width grid, default套内剩余, click toggles to 总剩余
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android&traffic=inplan');
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+  await expect(page.locator('#info-flow-label')).toHaveText('套内剩余流量');
+  await expect(page.locator('#info-flow')).toHaveText('60.00 GB');
+  await expect(page.locator('#traffic-gauge-center-value')).toHaveText('20.00 GB');
+
+  const gridBox = await page.evaluate(() => {
+    const rect = (sel: string) => document.querySelector<HTMLElement>(sel)!.getBoundingClientRect();
+    return {
+      account: rect('[data-dashboard-widget="info-account"]'),
+      balance: rect('[data-dashboard-widget="info-balance"]'),
+      flow: rect('[data-dashboard-widget="info-flow"]'),
+      gauge: rect('[data-dashboard-widget="traffic-gauge"]'),
+      innerOffset: Number.parseFloat(document.getElementById('traffic-gauge-inner-arc')!.style.strokeDashoffset || '191.64'),
+      outerOffset: Number.parseFloat(document.getElementById('traffic-gauge-outer-arc')!.style.strokeDashoffset || '257.61'),
+    };
+  });
+  expect(Math.abs(gridBox.account.top - gridBox.balance.top)).toBeLessThan(4);
+  expect(gridBox.account.right).toBeLessThanOrEqual(gridBox.balance.left + 1);
+  expect(Math.abs(gridBox.flow.top - gridBox.gauge.top)).toBeLessThan(4);
+  expect(gridBox.flow.right).toBeLessThanOrEqual(gridBox.gauge.left + 1);
+  expect(gridBox.innerOffset).toBeGreaterThan(100);
+  expect(gridBox.innerOffset).toBeLessThan(190);
+  expect(gridBox.outerOffset).toBeCloseTo(257.61, 1);
+
+  await page.locator('#dashboard-flow-card').click();
+  await expect(page.locator('#info-flow-label')).toHaveText('总剩余流量');
+  await expect(page.locator('#info-flow')).toHaveText('153.75 GB');
+  await page.locator('#dashboard-flow-card').click();
+  await expect(page.locator('#info-flow-label')).toHaveText('套内剩余流量');
+  await expect(page.locator('#info-flow')).toHaveText('60.00 GB');
+
+  // 2. Overage scenario: auto-switches to 总剩余流量, inner arc 100%, outer arc partially filled
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android&traffic=overage');
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+  await expect(page.locator('#info-flow-label')).toHaveText('总剩余流量');
+  await expect(page.locator('#info-flow')).toHaveText('90.00 GB');
+  await expect(page.locator('#traffic-gauge-center-value')).toHaveText('50.00 GB');
+  const overageArcs = await page.evaluate(() => ({
+    innerOffset: Number.parseFloat(document.getElementById('traffic-gauge-inner-arc')!.style.strokeDashoffset || '999'),
+    outerOffset: Number.parseFloat(document.getElementById('traffic-gauge-outer-arc')!.style.strokeDashoffset || '999'),
+  }));
+  expect(overageArcs.innerOffset).toBeCloseTo(0, 1);
+  expect(overageArcs.outerOffset).toBeLessThan(257.6);
+  expect(overageArcs.outerOffset).toBeGreaterThan(0);
+
+  // 3. 150-yuan capped infinite scenario
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android&traffic=capped');
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+  await expect(page.locator('#info-flow')).toHaveText('无限');
+  await expect(page.locator('#dashboard-traffic-gauge-card')).toHaveClass(/is-outer-capped/);
+});
+
+test('dashboard edit mode and settings auth-stack full-row dropdown InkSparkle bounds', async ({page}) => {
+  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=android&traffic=inplan');
+  await expect(page.locator('#app-loading-mask')).not.toHaveClass(/is-visible/, {timeout: 15000});
+  await page.locator('aside button:has-text("隐藏验收面板")').click();
+
+  // override-options defaults to hidden and appears in 可添加
+  await expect(page.locator('#dashboard-override-options')).toBeHidden();
+  await page.locator('#btn-dashboard-edit').click();
+  await expect(page.locator('#dashboard')).toHaveClass(/is-editing/);
+  await expect(page.locator('#dashboard-page-title')).toHaveText('编辑控制台');
+  await expect(page.locator('#btn-open-billing')).toBeHidden();
+  await expect(page.locator('#btn-dashboard-edit')).toBeHidden();
+  await expect(page.locator('#btn-dashboard-reset')).toBeVisible();
+  await expect(page.locator('#btn-dashboard-edit-done')).toBeVisible();
+  await expect(page.locator('#dashboard-addable-list [data-add-widget="override-options"]')).toBeVisible();
+
+  // Inner clicks blocked in Edit Mode
+  await page.locator('#dashboard-flow-card').click({force: true});
+  await expect(page.locator('#info-flow-label')).toHaveText('套内剩余流量');
+
+  // Remove info-flow -> gauge card gains .is-orphan-span full width, tray shows info-flow
+  const accountWidth = await page.locator('[data-dashboard-widget="info-account"]').evaluate(el => el.getBoundingClientRect().width);
+  await page.locator('[data-dashboard-widget="info-flow"] .dashboard-widget-remove-btn').click();
+  await expect(page.locator('#dashboard-flow-card')).toBeHidden();
+  await expect(page.locator('#dashboard-traffic-gauge-card')).toHaveClass(/is-orphan-span/);
+  const gaugeWidth = await page.locator('#dashboard-traffic-gauge-card').evaluate(el => el.getBoundingClientRect().width);
+  expect(gaugeWidth).toBeGreaterThan(accountWidth * 1.5);
+  await expect(page.locator('#dashboard-addable-list [data-add-widget="info-flow"]')).toBeVisible();
+
+  // Add override-options from tray -> syncs bjut_more_options = 'true'
+  await page.locator('#dashboard-addable-list [data-add-widget="override-options"]').click();
+  await expect(page.locator('#dashboard-override-options')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('bjut_more_options'))).toBe('true');
+
+  // Predictive Back / Android Back exits Edit Mode; once exited, root dashboard back returns false
+  expect(await page.evaluate(() => window.__predictiveBackStart?.(0) ?? false)).toBe(true);
+  await page.evaluate(() => { window.__predictiveBackCancel?.(); });
+  expect(await page.evaluate(() => window.__handleAndroidBack?.() ?? false)).toBe(true);
+  await expect(page.locator('#dashboard')).not.toHaveClass(/is-editing/);
+  await expect(page.locator('#dashboard-page-title')).toHaveText('控制台');
+  expect(await page.evaluate(() => window.__predictiveBackStart?.(0) ?? false)).toBe(false);
+
+  // Reset layout restores info-flow and hides override-options again
+  await page.locator('#btn-dashboard-edit').click();
+  await page.locator('#btn-dashboard-reset').click();
+  await expect(page.locator('#dashboard-flow-card')).toBeVisible();
+  await expect(page.locator('#dashboard-override-options')).toBeHidden();
+  expect(await page.evaluate(() => localStorage.getItem('bjut_more_options'))).toBe('false');
+  await page.locator('#btn-dashboard-edit-done').click();
+
+  // Settings 认证地址族: full-row click keeps menu open & InkSparkle row preserves rounded bottom corners
+  await page.locator('#nav [data-target="settings"]').first().click();
+  await expect(page.locator('#settings-home')).toBeVisible();
+  await page.locator('[data-settings-target="automation"]').click();
+  await expect(page.locator('[data-settings-subpage="automation"]')).toBeVisible();
+  await page.waitForTimeout(260);
+
+  const authRow = page.locator('.setting-item:has(#setting-auth-stack)');
+  await authRow.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await authRow.locator('.setting-info h4').click();
+  await expect(page.locator('#setting-auth-stack')).toHaveClass(/open/);
+  await page.waitForTimeout(160);
+  await expect(page.locator('#setting-auth-stack')).toHaveClass(/open/);
+
+  const bottomLeftRadius = await authRow.evaluate(el => Number.parseFloat(getComputedStyle(el).borderBottomLeftRadius) || 0);
+  expect(bottomLeftRadius).toBeGreaterThanOrEqual(20);
 });
