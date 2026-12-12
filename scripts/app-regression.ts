@@ -47,6 +47,19 @@ Object.defineProperty(navigator, 'userAgent', {
 mockWindows('main');
 const now = () => performance.now();
 const calls: {cmd: string, payload: any, at: number}[] = [];
+const discoveryFixture = fixtureOptions.has('account-probes') ? {
+  user: '25000991',
+  get reads() { return calls.filter(call => call.cmd === 'get_user_info').length; },
+  get attempts() {
+    return calls.filter(call => call.cmd === 'discover_current_campus_account')
+      .map(call => call.payload.expectedAccount);
+  },
+  async refresh(user: string, ip: string) {
+    this.user = user;
+    await emit('network-state-change', {state: 'Online', ip, ssid: '', bssid: ''});
+  },
+} : null;
+if (discoveryFixture) (window as any).__DISCOVERY__ = discoveryFixture;
 let initialAdapterFinishedAt = Infinity;
 const table = {total: 0, rows: [], summary: {}};
 const cfg = { accounts: [
@@ -274,7 +287,26 @@ mockIPC(async (cmd, payload: any = {}) => {
   };
   if (cmd === 'begin_update_check') return 1;
   if (cmd === 'cancel_update_check') return;
-  if (cmd === 'fetch_official_release_tags') return [];
+  if (cmd === 'fetch_official_release_tags') return fixtureOptions.has('web-releases')
+    ? ['v0.1.6-pre.229.1', 'v0.1.5'] : [];
+  if (cmd === 'fetch_official_update_manifest' && fixtureOptions.has('web-releases')) {
+    if (payload.url.endsWith('/latest/download/latest.json')) {
+      return {version: '0.1.5', platforms: {}, assets: []};
+    }
+    const release_tag = 'v0.1.6-pre.229.1';
+    const base = 'https://github.com/key-zhzr/BJUT-Auto-Login/releases/download/' + release_tag;
+    if (payload.url !== base + '/latest.json') throw new Error('GitHub 更新清单 HTTP 404');
+    const name = 'BJUT-Auto-Login_0.1.6-pre.229.1_Windows_x64.exe';
+    return {
+      version: '0.1.6', release_tag, prerelease: true, build_timestamp: installedBuildTimestamp,
+      platforms: {}, assets: [{name, browser_download_url: base + '/' + name, size: 1234567}],
+    };
+  }
+  // The default fixture exercises the API fallback when neither public
+  // release listings nor the GitHub Latest shortcut can be read.
+  if (cmd === 'fetch_official_update_manifest' && payload.url.endsWith('/latest/download/latest.json')) {
+    throw new Error('GitHub Latest HTTP 503');
+  }
   if (cmd === 'fetch_official_update_manifest') return {
     version: '0.1.6',
     build_timestamp: installedBuildTimestamp + 60 * Math.min(updateManifestReads++, 1),
@@ -293,7 +325,13 @@ mockIPC(async (cmd, payload: any = {}) => {
       ? (window as any).__MOCK_CLIPBOARD__
       : '';
   }
+  if (cmd === 'discover_current_campus_account' && discoveryFixture) {
+    return {user: discoveryFixture.user, passwordRequired: true};
+  }
   if (cmd === 'get_user_info') {
+    if (discoveryFixture) return {
+      account: discoveryFixture.user, balance: '1 元', flow: '2 GB', source: 'portal',
+    };
     if (!trafficScenario) return null;
     const spec = trafficFixtureSpec(trafficScenario);
     return {

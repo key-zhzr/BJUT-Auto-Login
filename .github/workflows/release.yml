@@ -103,6 +103,7 @@ jobs:
 
       - name: Build Tauri App
         env:
+          BJUT_RELEASE_TAG: ${{ needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.tag || '' }}
           BJUT_BUILD_TIMESTAMP: ${{ needs.prepare.outputs.timestamp }}
           APPLE_SIGNING_IDENTITY: "-"
           # Tauri otherwise passes create-dmg --skip-jenkins whenever CI=true,
@@ -259,6 +260,7 @@ jobs:
 
       - name: Build Tauri Android App
         env:
+          BJUT_RELEASE_TAG: ${{ needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.tag || '' }}
           BJUT_BUILD_TIMESTAMP: ${{ needs.prepare.outputs.timestamp }}
           NDK_HOME: /usr/local/lib/android/sdk/ndk/27.0.12077973
           CC_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
@@ -370,6 +372,7 @@ jobs:
 
       - name: Build Tauri Android App
         env:
+          BJUT_RELEASE_TAG: ${{ needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.tag || '' }}
           BJUT_BUILD_TIMESTAMP: ${{ needs.prepare.outputs.timestamp }}
           NDK_HOME: /usr/local/lib/android/sdk/ndk/27.0.12077973
           CC_x86_64_linux_android: /usr/local/lib/android/sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android24-clang

@@ -95,6 +95,52 @@ test('the router card stays hidden without a detected plugin, including in onboa
   await expect(page.locator('#btn-router-manual-connect')).toBeVisible();
 });
 
+test('recurring dashboard refreshes only rediscover credentials on a link or account change', async ({page}) => {
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=windows&traffic=in-plan&account-probes');
+  await expect(page.locator('#qa-run')).toBeVisible();
+  const attempts = () => page.evaluate(() => (window as any).__DISCOVERY__.attempts);
+  const refresh = async (user: string, ip = '172.26.1.2') => {
+    const before = await page.evaluate(async ({user, ip}) => {
+      const fixture = (window as any).__DISCOVERY__;
+      const reads = fixture.reads;
+      await fixture.refresh(user, ip);
+      return reads;
+    }, {user, ip});
+    await expect.poll(() => page.evaluate(() => (window as any).__DISCOVERY__.reads)).toBeGreaterThan(before);
+  };
+  await expect.poll(attempts).toEqual(['25000991']);
+  await page.clock.setFixedTime(new Date(Date.now() + 3_600_000));
+  await refresh('25000991');
+  await refresh('25000991');
+  expect(await attempts()).toEqual(['25000991']);
+  await refresh('25000992');
+  await refresh('25000992', '172.26.1.3');
+  await expect.poll(attempts).toEqual(['25000991', '25000992', '25000992']);
+  await refresh('25000001', '172.26.1.3'); // already saved
+  expect(await attempts()).toHaveLength(3);
+});
+
+test('reinstall finds the installed preview from the release page without the API', async ({page}) => {
+  let apiReads = 0;
+  await page.route('https://api.github.com/**', route => {
+    apiReads++;
+    return route.abort();
+  });
+  await page.goto('http://127.0.0.1:1433/scripts/app-regression.html?platform=windows&web-releases');
+  await page.getByRole('button', {name: '隐藏验收面板', exact: true}).click();
+  await page.locator('[data-target=settings]').first().click();
+  const about = page.locator('[data-settings-target=about]');
+  if (await about.isVisible()) await about.click();
+  await page.locator('#btn-redownload-package').click();
+  await expect(page.locator('#update-modal-title')).toHaveText('重新安装 v0.1.6-pre.229.1');
+  await expect(page.locator('#update-modal-meta')).toContainText('BJUT-Auto-Login_0.1.6-pre.229.1_Windows_x64.exe');
+  await page.locator('#btn-update-cancel').click();
+  // Stable is still 0.1.5, so the release channel must not offer a downgrade.
+  await page.locator('#btn-check-update').click();
+  await expect(page.locator('#alert-modal')).toContainText('当前通道没有适用于此设备的更新');
+  expect(apiReads).toBe(0);
+});
+
 test('app update checks detect a newer build of the installed version', async ({page}) => {
   const base = 'https://github.com/key-zhzr/BJUT-Auto-Login/releases';
   const download = `${base}/download/v0.1.6`;
@@ -1854,7 +1900,8 @@ test('overscroll rubber-band, scroll position memory & non-adjacent android slid
   const overscroll = await page.evaluate(async () => {
     const main = document.getElementById('main-content')!;
     const dash = document.getElementById('dashboard')!;
-    const card = dash.querySelector<HTMLElement>('.status-card')!;
+    // The dashboard grid moves all cards together, leaving the header fixed.
+    const grid = dash.querySelector<HTMLElement>('.status-card')!.closest<HTMLElement>('#dashboard-grid')!;
     const header = dash.querySelector<HTMLElement>('.page-header')!;
     const nav = document.getElementById('nav')!;
     const navTopBefore = nav.getBoundingClientRect().top;
@@ -1867,12 +1914,12 @@ test('overscroll rubber-band, scroll position memory & non-adjacent android slid
       main.dispatchEvent(new WheelEvent('wheel', {deltaY: -120, cancelable: true, bubbles: true}));
     }
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const topBouncedTransform = card.style.transform;
+    const topBouncedTransform = grid.style.transform;
     const dashContainerTransform = dash.style.transform;
     const navTopDuring = nav.getBoundingClientRect().top;
     const headerTopDuring = header.getBoundingClientRect().top;
     const end = performance.now() + 900;
-    while (card.style.transform && performance.now() < end) {
+    while (grid.style.transform && performance.now() < end) {
       await new Promise(requestAnimationFrame);
     }
 
@@ -1882,9 +1929,9 @@ test('overscroll rubber-band, scroll position memory & non-adjacent android slid
       main.dispatchEvent(new WheelEvent('wheel', {deltaY: 120, cancelable: true, bubbles: true}));
     }
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const bottomBouncedTransform = card.style.transform;
+    const bottomBouncedTransform = grid.style.transform;
     const endBottom = performance.now() + 900;
-    while (card.style.transform && performance.now() < endBottom) {
+    while (grid.style.transform && performance.now() < endBottom) {
       await new Promise(requestAnimationFrame);
     }
 
@@ -1895,7 +1942,7 @@ test('overscroll rubber-band, scroll position memory & non-adjacent android slid
       dashContainerTransform,
       navTopDiff: Math.abs(navTopDuring - navTopBefore),
       headerTopDiff: Math.abs(headerTopDuring - headerTopBefore),
-      settledTransform: card.style.transform,
+      settledTransform: grid.style.transform,
     };
   });
   expect(overscroll.obsY).toBe('none');
@@ -2624,14 +2671,15 @@ test('platform-scoped overscroll, reverse scroll continuation, router modules, s
     routerDash.hidden = false;
     await new Promise(r => setTimeout(r, 260));
     main.scrollTop = 0;
+    const initialTop = routerDash.getBoundingClientRect().top;
     for (let i = 0; i < 4; i++) {
       main.dispatchEvent(new WheelEvent('wheel', {deltaY: -120, cancelable: true, bubbles: true}));
     }
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const computedY = new DOMMatrixReadOnly(getComputedStyle(routerDash).transform).m42;
+    const computedY = routerDash.getBoundingClientRect().top - initialTop;
     const animFillMode = getComputedStyle(routerDash).animationFillMode;
     const end = performance.now() + 900;
-    while (performance.now() < end && routerDash.style.transform) {
+    while (performance.now() < end && document.getElementById('dashboard-grid')!.style.transform) {
       await new Promise(requestAnimationFrame);
     }
     routerDash.hidden = wasHidden;

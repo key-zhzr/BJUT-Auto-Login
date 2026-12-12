@@ -93,7 +93,7 @@ pub(crate) fn usable_physical_ipv4(value: &str) -> Option<std::net::Ipv4Addr> {
     }
 }
 
-#[cfg(any(not(target_os = "android"), test))]
+#[cfg(any(desktop, test))]
 fn network_ip_observation_changed(previous: Option<&str>, current: &str) -> bool {
     previous.is_some_and(|previous| previous != current)
 }
@@ -101,6 +101,8 @@ fn network_ip_observation_changed(previous: Option<&str>, current: &str) -> bool
 #[cfg(target_os = "windows")]
 #[derive(Default)]
 struct WindowsNetworkIdentity {
+    id: String,
+    routes: Vec<String>,
     ssid: String,
     bssid: String,
     ip: String,
@@ -300,7 +302,13 @@ fn windows_network_identity(
     let Some(selected) = selected else {
         return WindowsNetworkIdentity::default();
     };
+    let mut routes = selected.gateways.clone();
+    routes.extend(selected.dns_servers.iter().map(|ip| format!("dns:{ip}")));
+    routes.sort_unstable();
+    routes.dedup();
     let mut identity = WindowsNetworkIdentity {
+        id: selected.id.clone(),
+        routes,
         ip: network_inventory::auth_ipv4(selected),
         ipv6: selected.ipv6.clone(),
         interface_name: selected.interface_name.clone(),
@@ -381,7 +389,7 @@ fn set_preferred_interface(
             "已手动指定认证网卡；该网卡断开时会等待恢复"
         },
     );
-    schedule_network_change_readiness(app, state.inner().clone(), false);
+    schedule_network_change_readiness(app, state.inner().clone(), false, "选择网卡");
     Ok(())
 }
 
@@ -486,6 +494,10 @@ fn get_network_info(
         let mut transport = "unknown".to_string();
         #[cfg(target_os = "windows")]
         let wifi_identity_error: String;
+        #[cfg(target_os = "windows")]
+        let (adapter_id, adapter_routes);
+        #[cfg(not(target_os = "windows"))]
+        let (adapter_id, adapter_routes) = (serde_json::Value::Null, serde_json::Value::Null);
         #[cfg(not(target_os = "windows"))]
         let wifi_identity_error = String::new();
         let route_ip = route_source_ipv4("10.21.251.3:80");
@@ -546,6 +558,8 @@ fn get_network_info(
             interface_name = identity.interface_name;
             transport = identity.transport;
             wifi_identity_error = identity.wifi_identity_error;
+            adapter_id = identity.id;
+            adapter_routes = identity.routes;
             if !interface_name.is_empty() {
                 identity_source = "sameInterface".to_string();
             }
@@ -613,6 +627,8 @@ fn get_network_info(
             "identitySource": identity_source,
             "transport": transport,
             "routeIp": route_ip,
+            "adapterId": adapter_id,
+            "adapterRoutes": adapter_routes,
             "lgnWiredHint": transport.eq_ignore_ascii_case("ethernet") && is_lgn_wired_client_ipv4(&ip),
             "lgnWiredFeatures": lgn_wired_features,
             "lgnLinkConfiguration": lgn_link_configuration,
@@ -1022,16 +1038,15 @@ fn frontend_ready(app: tauri::AppHandle, state: tauri::State<Arc<AppState>>) -> 
             window.set_focus().map_err(|e| e.to_string())?;
         }
     }
-    // A hidden cold-start window is intentionally treated as background by
-    // the initial 100 ms probe. Once the rendered frontend is shown, make the
-    // foreground transition explicit and queue a full identity refresh. If a
-    // cheap check is already running, trigger_network_check records a pending
-    // full check instead of racing it.
+    // The UI and the delayed startup fallback compete for just one first check.
     state.is_in_background.store(false, Ordering::SeqCst);
+    if state.startup_check_started.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
     let app_clone = app.clone();
     let state_clone = state.inner().clone();
     tauri::async_runtime::spawn(async move {
-        trigger_network_check(app_clone, state_clone, true).await;
+        trigger_network_check(app_clone, state_clone, true, "启动").await;
     });
     Ok(())
 }
@@ -1208,6 +1223,8 @@ struct UpdateTarget {
     format: String,
     current_version: String,
     current_build_timestamp: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_release_tag: Option<&'static str>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
@@ -1396,7 +1413,9 @@ struct AppState {
     login_progress: login_progress::LoginProgressControl,
     login_request_lock: tokio::sync::Mutex<()>,
     is_suspended: AtomicBool,
-    last_known_ip: Mutex<Option<String>>,
+    #[cfg(desktop)]
+    interface_dirty: AtomicBool,
+    startup_check_started: AtomicBool,
     non_campus_count: AtomicU32,
     is_in_background: AtomicBool,
     last_network_state: Mutex<serde_json::Value>,
@@ -1973,16 +1992,12 @@ async fn run_headless_network_check(
     config: AppConfig,
     mut network: serde_json::Value,
     mut account_health: HashMap<String, AccountHealth>,
-    reason: &str,
+    probes: &mut connectivity::Snapshot,
 ) -> serde_json::Value {
     network["authStack"] = serde_json::json!(config.auth_stack);
     let mut logs = Vec::new();
     let compatibility = effective_vpn_compatibility(&config);
     let transport = network_transport(&network).to_string();
-    let validated = network
-        .get("validated")
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false);
     let identity_requested = network
         .get("identityRequested")
         .and_then(|value| value.as_bool())
@@ -2006,30 +2021,8 @@ async fn run_headless_network_check(
         .and_then(|value| value.as_str())
         .unwrap_or("")
         .to_string();
-    if log_level::normalize(&config.log_level).0 == log_level::Level::Debug {
-        headless_log(
-            &mut logs,
-            "Android后台",
-            format!(
-                "[DEBUG] 无界面检测开始：来源={reason}，传输={transport}，系统验证={validated}，VPN兼容={}",
-                compatibility.as_str()
-            ),
-            "debug",
-        );
-    }
-
     if transport.eq_ignore_ascii_case("cellular") {
         let online = check_internet_from_source(Some(&ip)).await;
-        headless_log(
-            &mut logs,
-            "网络",
-            if online {
-                "App 自身探测确认移动数据已连通；已放缓后台检测并停止校园网网关探测"
-            } else {
-                "App 自身探测未确认移动数据连通；已放缓后台检测并停止校园网网关探测"
-            },
-            "info",
-        );
         return serde_json::json!({
             "status": if online { "online" } else { "cellular" },
             "notification_category": "network",
@@ -2039,14 +2032,14 @@ async fn run_headless_network_check(
     }
 
     let authentication_online = if connectivity::requires_physical_probe(&network) {
-        dual_stack::probe_route_with_updates(&network, true, |_| {})
-            .await
-            .online_for(config.auth_stack)
+        let report = dual_stack::probe_route_with_updates(&network, true, |_| {}).await;
+        let online = report.online_for(config.auth_stack);
+        probes.physical = Some(report);
+        online
     } else {
         check_internet_from_source(Some(&ip)).await
     };
     if authentication_online {
-        headless_log(&mut logs, "网络", "无界面检测完成：互联网已连通", "info");
         return serde_json::json!({
             "status": "online",
             "notification_category": "network",
@@ -2393,9 +2386,16 @@ pub extern "system" fn Java_cn_edu_bjut_al_NativeKeepAlive_runHeadlessCheck(
             .build()
             .map_err(|error| format!("创建无界面运行时失败：{error}"))?;
         network_rules::initialize(private_directory.into());
+        let started = std::time::Instant::now();
+        let mut probes = connectivity::Snapshot::default();
         let mut payload = runtime.block_on(network_rules::with_rules(
             network_rules::current(),
-            run_headless_network_check(config.clone(), network.clone(), account_health, &reason),
+            run_headless_network_check(
+                config.clone(),
+                network.clone(),
+                account_health,
+                &mut probes,
+            ),
         ));
         static SCHEDULE: std::sync::OnceLock<Mutex<network_schedule::AdaptiveSchedule>> =
             std::sync::OnceLock::new();
@@ -2403,17 +2403,52 @@ pub extern "system" fn Java_cn_edu_bjut_al_NativeKeepAlive_runHeadlessCheck(
             .get_or_init(|| Mutex::new(network_schedule::AdaptiveSchedule::default()))
             .lock()
             .unwrap();
-        let identity = format!("{}|{}", network["networkId"], network["ip"]);
+        let identity = format!("{}|{}", network["networkId"], network_auth_ip(&network));
         let plan = schedule.observe(network_schedule::ScheduleInput {
             identity: &identity,
             online: matches!(payload["status"].as_str(), Some("online" | "login_success")),
-            has_link: !network["ip"].as_str().unwrap_or("").is_empty(),
+            has_link: !network_auth_ip(&network).is_empty(),
             background: true,
             mobile_data: is_mobile_data_network(&network),
             power_saving: network["powerSaving"].as_bool().unwrap_or(false),
             enabled: config.adaptive_network_checks,
             configured: config.check_interval_bg,
         });
+        let result = match payload["status"].as_str() {
+            Some("online") => "在线",
+            Some("cellular") => "移动数据未通",
+            Some("login_success") => "登录成功",
+            Some("login_failed") => "登录失败",
+            Some("login_unknown") => "登录未确认",
+            Some("offline") => "离线",
+            Some("needs_fresh_identity") => "复核身份",
+            Some("blocked") => "认证已阻止",
+            Some("campus") => "待认证",
+            _ => "未确认联网",
+        };
+        let level = if result == "在线" && reason == "后台定时检测" {
+            "debug"
+        } else {
+            "info"
+        };
+        let summary = format!(
+            "{result} · {reason} · {} · {} ms · 下次 {} s",
+            network_schedule::probe_summary(&network, &probes),
+            started.elapsed().as_millis(),
+            plan.interval_seconds
+        );
+        let secrets = log_redaction::collect_secrets(&config);
+        if let Some(logs) = payload["logs"].as_array_mut() {
+            logs.push(serde_json::json!({"module":"Android后台","type":level,"message":summary}));
+            for entry in logs {
+                if let Some(text) = entry["message"].as_str() {
+                    entry["message"] = serde_json::json!(log_redaction::redact_message(
+                        text.strip_prefix("[DEBUG] ").unwrap_or(text),
+                        &secrets
+                    ));
+                }
+            }
+        }
         payload["schedule"] = serde_json::to_value(plan).unwrap_or_default();
         serde_json::to_string(&payload).map_err(|error| error.to_string())
     })()
@@ -2548,10 +2583,12 @@ fn get_update_target(app: tauri::AppHandle) -> UpdateTarget {
         format: format.to_string(),
         current_version: app.package_info().version.to_string(),
         current_build_timestamp: update_metadata::build_timestamp(),
+        current_release_tag: option_env!("BJUT_RELEASE_TAG")
+            .filter(|tag| tag.starts_with('v') && valid_update_manifest_version(tag)),
     }
 }
 
-fn is_official_github_release_download(url: &reqwest::Url) -> bool {
+fn is_official_release_origin(url: &reqwest::Url) -> bool {
     url.scheme() == "https"
         && url.host_str() == Some("github.com")
         && url.username().is_empty()
@@ -2559,26 +2596,26 @@ fn is_official_github_release_download(url: &reqwest::Url) -> bool {
         && url.port().is_none()
         && url.query().is_none()
         && url.fragment().is_none()
+}
+
+fn is_official_github_release_download(url: &reqwest::Url) -> bool {
+    is_official_release_origin(url)
         && url
             .path()
-            .starts_with("/key-zhzr/BJUT-Auto-Login/releases/download/")
+            .strip_prefix("/key-zhzr/BJUT-Auto-Login/releases/download/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(tag, file)| {
+                tag.starts_with('v')
+                    && valid_update_manifest_version(&tag.replace("%2B", "+"))
+                    && !file.is_empty()
+                    && !file.contains('/')
+            })
 }
 
 fn is_official_update_manifest_endpoint(url: &reqwest::Url) -> bool {
-    let trusted_origin = url.scheme() == "https"
-        && url.host_str() == Some("github.com")
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.port().is_none()
-        && url.query().is_none()
-        && url.fragment().is_none();
-    if !trusted_origin || !url.path().ends_with("/latest.json") {
-        return false;
-    }
-    url.path() == "/key-zhzr/BJUT-Auto-Login/releases/latest/download/latest.json"
-        || url
-            .path()
-            .starts_with("/key-zhzr/BJUT-Auto-Login/releases/download/")
+    (is_official_release_origin(url)
+        && url.path() == "/key-zhzr/BJUT-Auto-Login/releases/latest/download/latest.json")
+        || (is_official_github_release_download(url) && url.path().ends_with("/latest.json"))
 }
 
 fn valid_update_manifest_version(version: &str) -> bool {
@@ -2625,24 +2662,10 @@ fn valid_semver_identifiers(value: &str, reject_numeric_leading_zero: bool) -> b
 }
 
 fn official_release_tags_from_atom(atom: &str) -> Vec<String> {
-    const RELEASE_TAG_LINK: &str =
-        "href=\"https://github.com/key-zhzr/BJUT-Auto-Login/releases/tag/";
-    let mut tags = Vec::new();
-    for (index, _) in atom.match_indices(RELEASE_TAG_LINK) {
-        let value = &atom[index + RELEASE_TAG_LINK.len()..];
-        if let Some((tag, _)) = value.split_once('"') {
-            if tag.starts_with('v')
-                && valid_update_manifest_version(tag)
-                && !tags.iter().any(|existing| existing == tag)
-            {
-                tags.push(tag.to_string());
-                if tags.len() == 10 {
-                    break;
-                }
-            }
-        }
-    }
-    tags
+    update_metadata::release_tags(
+        atom,
+        "href=\"https://github.com/key-zhzr/BJUT-Auto-Login/releases/tag/",
+    )
 }
 
 #[tauri::command]
@@ -2659,56 +2682,13 @@ fn cancel_update_check(state: tauri::State<'_, Arc<AppState>>) {
 async fn fetch_official_release_tags(
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Result<Vec<String>, String> {
-    const RELEASES_ATOM_URL: &str = "https://github.com/key-zhzr/BJUT-Auto-Login/releases.atom";
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .timeout(std::time::Duration::from_secs(20))
-        .user_agent(format!(
-            "BJUT-Auto-Login/{} update-check",
-            env!("CARGO_PKG_VERSION")
-        ))
-        .use_rustls_tls()
-        .build()
-        .map_err(|error| error.to_string())?;
-    let response = race_cancel(
+    race_cancel(
         &state.update_check.cancelled,
         &state.update_check.cancel_notify,
         UPDATE_CHECK_CANCELLED,
-        client
-            .get(RELEASES_ATOM_URL)
-            .header(
-                reqwest::header::ACCEPT,
-                "application/atom+xml, application/xml;q=0.9",
-            )
-            .header(reqwest::header::CACHE_CONTROL, "no-cache")
-            .send(),
+        update_metadata::published_tags(),
     )
     .await?
-    .map_err(|error| format!("读取 GitHub 官方发布订阅失败：{error}"))?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "GitHub 官方发布订阅返回 HTTP {}",
-            response.status()
-        ));
-    }
-    let bytes = race_cancel(
-        &state.update_check.cancelled,
-        &state.update_check.cancel_notify,
-        UPDATE_CHECK_CANCELLED,
-        response.bytes(),
-    )
-    .await?
-    .map_err(|error| format!("读取 GitHub 官方发布订阅失败：{error}"))?;
-    if bytes.len() > 2 * 1024 * 1024 {
-        return Err("GitHub 官方发布订阅大小异常".to_string());
-    }
-    let atom =
-        std::str::from_utf8(&bytes).map_err(|_| "GitHub 官方发布订阅不是有效 UTF-8".to_string())?;
-    let tags = official_release_tags_from_atom(atom);
-    if tags.is_empty() {
-        return Err("GitHub 官方发布订阅未包含有效版本".into());
-    }
-    Ok(tags)
 }
 
 #[tauri::command]
@@ -2725,45 +2705,18 @@ async fn fetch_official_update_manifest(
     if !is_official_update_manifest_endpoint(&endpoint) {
         return Err("拒绝读取非官方 GitHub 更新清单".to_string());
     }
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .timeout(std::time::Duration::from_secs(20))
-        .user_agent(format!(
-            "BJUT-Auto-Login/{} update-check",
-            env!("CARGO_PKG_VERSION")
-        ))
-        .use_rustls_tls()
-        .build()
-        .map_err(|error| error.to_string())?;
-    let response = race_cancel(
-        &state.update_check.cancelled,
-        &state.update_check.cancel_notify,
-        UPDATE_CHECK_CANCELLED,
-        client
-            .get(endpoint)
-            .header(reqwest::header::ACCEPT, "application/json")
-            .header(reqwest::header::CACHE_CONTROL, "no-cache")
-            .send(),
-    )
-    .await?
-    .map_err(|error| format!("读取 GitHub 官方更新清单失败：{error}"))?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "GitHub 官方更新清单返回 HTTP {}",
-            response.status()
-        ));
-    }
     let bytes = race_cancel(
         &state.update_check.cancelled,
         &state.update_check.cancel_notify,
         UPDATE_CHECK_CANCELLED,
-        response.bytes(),
+        update_metadata::get_metadata(
+            endpoint.as_str(),
+            update_metadata::MANIFEST_ACCEPT,
+            "更新清单",
+            512 * 1024,
+        ),
     )
-    .await?
-    .map_err(|error| format!("读取 GitHub 官方更新清单失败：{error}"))?;
-    if bytes.len() > 512 * 1024 {
-        return Err("GitHub 官方更新清单大小异常".to_string());
-    }
+    .await??;
     let manifest: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|error| format!("GitHub 官方更新清单格式异常：{error}"))?;
     let version = manifest
@@ -2869,24 +2822,18 @@ async fn controlled_update_download(
     if !is_official_github_release_download(&url) {
         return Err("拒绝下载非官方 GitHub Release 资产".to_string());
     }
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(8))
-        .connect_timeout(std::time::Duration::from_secs(20))
-        .use_rustls_tls()
-        .build()
-        .map_err(|error| error.to_string())?;
+    let client = update_metadata::github_client()?;
     let response = match race_cancel(
         &control.cancelled,
         &control.cancel_notify,
         UPDATE_DOWNLOAD_CANCELLED,
-        client
-            .get(url)
-            .header(reqwest::header::ACCEPT, "application/octet-stream")
-            .send(),
+        update_metadata::get_response(&client, url.as_str(), "application/octet-stream, */*;q=0.8"),
     )
     .await
     {
-        Ok(res) => res.map_err(|error| format!("更新下载连接失败：{error}"))?,
+        Ok(res) => {
+            res.map_err(|error| format!("更新下载连接失败：{}", redact_request_error(error)))?
+        }
         Err(cancelled_err) => {
             emit_update_download_cancelled(app, 0, None);
             return Err(cancelled_err);
@@ -3077,7 +3024,10 @@ async fn check_desktop_update_cancellable(
     .await
     {
         Ok(res) => res
-            .map_err(|error| error.to_string())?
+            .map_err(|error| match error {
+                tauri_plugin_updater::Error::Reqwest(error) => error.without_url().to_string(),
+                error => error.to_string(),
+            })?
             .ok_or_else(|| missing_message.to_string()),
         Err(cancelled_err) => {
             emit_update_download_cancelled(app, 0, None);
@@ -3094,20 +3044,8 @@ async fn download_and_install_update(
     url: String,
     _file_name: String,
 ) -> Result<(), String> {
-    use tauri_plugin_updater::UpdaterExt;
-
-    let endpoint = reqwest::Url::parse(&url).map_err(|error| error.to_string())?;
-    if !is_official_github_release_download(&endpoint) || !endpoint.path().ends_with("/latest.json")
-    {
-        return Err("拒绝使用非官方签名更新清单".to_string());
-    }
     let _download_guard = state.update_download.begin()?;
-    let updater = app
-        .updater_builder()
-        .endpoints(vec![endpoint])
-        .map_err(|error| error.to_string())?
-        .header("cache-control", "no-cache")
-        .map_err(|error| error.to_string())?
+    let updater = update_metadata::desktop_updater(&app, &url)?
         .version_comparator(|current, remote| !remote.version.cmp_precedence(&current).is_lt())
         .build()
         .map_err(|error| error.to_string())?;
@@ -3164,18 +3102,8 @@ async fn reinstall_current_version(
     url: String,
     _file_name: String,
 ) -> Result<(), String> {
-    use tauri_plugin_updater::UpdaterExt;
-
-    let endpoint = reqwest::Url::parse(&url).map_err(|error| error.to_string())?;
-    if !is_official_github_release_download(&endpoint) || !endpoint.path().ends_with("/latest.json")
-    {
-        return Err("拒绝使用非官方签名更新清单".to_string());
-    }
     let _download_guard = state.update_download.begin()?;
-    let updater = app
-        .updater_builder()
-        .endpoints(vec![endpoint])
-        .map_err(|error| error.to_string())?
+    let updater = update_metadata::desktop_updater(&app, &url)?
         .version_comparator(|current, remote| remote.version == current)
         .build()
         .map_err(|error| error.to_string())?;
@@ -3934,8 +3862,13 @@ fn initialize_log_history(app: &tauri::AppHandle, state: &AppState) {
         .collect();
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     lines.push(format!(
-        "[{}] [info] [系统] {} {}",
-        now, LOG_SESSION_MARKER, now
+        "[{}] [info] [系统] {} v{} {} {} 构建 {}",
+        now,
+        LOG_SESSION_MARKER,
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        update_metadata::build_timestamp()
     ));
     let serialized = format!("{}\n", lines.join("\n"));
     let history_written = std::fs::write(path, serialized).is_ok();
@@ -3955,6 +3888,7 @@ fn initialize_log_history(app: &tauri::AppHandle, state: &AppState) {
 }
 
 fn rust_log(app: &tauri::AppHandle, state: &AppState, module: &str, message: &str, log_type: &str) {
+    let message = message.strip_prefix("[DEBUG] ").unwrap_or(message);
     let redacted = {
         let secrets = {
             let cfg = state.config.read().unwrap();
@@ -4250,7 +4184,22 @@ fn save_config(
     Ok(())
 }
 
+// Release the slot only after both the new state and the next countdown
+// have been published, including on early returns and cancellation.
+struct NetworkCheckSlot<'a>(&'a AtomicBool);
+
+impl Drop for NetworkCheckSlot<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 struct NetworkScheduleGuard {
+    reason: &'static str,
+    full_details: bool,
+    started: std::time::Instant,
+    previous_state: String,
+    probe: String,
     app: tauri::AppHandle,
     state: Arc<AppState>,
     login_generation: u64,
@@ -4292,7 +4241,7 @@ impl Drop for NetworkScheduleGuard {
         let identity = format!(
             "{}|{}",
             network["interfaceName"].as_str().unwrap_or(""),
-            network["ip"].as_str().unwrap_or("")
+            network_auth_ip(&network)
         );
         let plan =
             self.state
@@ -4302,7 +4251,7 @@ impl Drop for NetworkScheduleGuard {
                 .observe(network_schedule::ScheduleInput {
                     identity: &identity,
                     online: network["state"] == "Online",
-                    has_link: !network["ip"].as_str().unwrap_or("").is_empty(),
+                    has_link: !network_auth_ip(&network).is_empty(),
                     background,
                     mobile_data: is_mobile_data_network(&network),
                     power_saving: network_schedule::power_saving(),
@@ -4313,6 +4262,36 @@ impl Drop for NetworkScheduleGuard {
             .countdown
             .store(plan.interval_seconds, Ordering::SeqCst);
         let _ = self.app.emit("network-schedule", &plan);
+        if !self.probe.is_empty() {
+            let current = network["state"].as_str().unwrap_or_default();
+            let result = match current {
+                "Online" => "在线",
+                "Offline" => "离线",
+                "BjutCampus" => "待认证",
+                _ => "未确认",
+            };
+            let mode = if background { "后台" } else { "前台" };
+            let detail = if self.full_details {
+                "完整"
+            } else {
+                "快速"
+            };
+            let recurring =
+                matches!(self.reason, "定时" | "唤醒到期") && current == self.previous_state;
+            rust_log(
+                &self.app,
+                &self.state,
+                "网络",
+                &format!(
+                    "{result} · {mode}{detail}/{} · {} · {} ms · 下次 {} s",
+                    self.reason,
+                    self.probe,
+                    self.started.elapsed().as_millis(),
+                    plan.interval_seconds
+                ),
+                if recurring { "debug" } else { "info" },
+            );
+        }
     }
 }
 
@@ -4328,7 +4307,12 @@ fn get_network_check_progress(
     state.network_progress.snapshot()
 }
 
-async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full_details: bool) {
+async fn trigger_network_check(
+    app: tauri::AppHandle,
+    state: Arc<AppState>,
+    full_details: bool,
+    reason: &'static str,
+) {
     if state.is_checking.swap(true, Ordering::SeqCst) {
         if full_details {
             state.pending_full_check.store(true, Ordering::SeqCst);
@@ -4344,6 +4328,7 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
     let login_operation_generation = state.login_operation_generation.load(Ordering::SeqCst);
     let rules = network_rules::current();
     tauri::async_runtime::spawn(network_rules::with_rules(rules, async move {
+        let _slot = NetworkCheckSlot(&state.is_checking);
         if state.manual_login_in_progress.load(Ordering::SeqCst) {
             rust_log(
                 &app,
@@ -4352,19 +4337,31 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
                 "手动登录或切换账号正在进行，已跳过本轮倒计时检测",
                 "debug",
             );
-            state.is_checking.store(false, Ordering::SeqCst);
             return;
         }
-        let _schedule_guard = NetworkScheduleGuard {
+        let mut schedule_guard = NetworkScheduleGuard {
+            reason,
+            full_details,
+            started: std::time::Instant::now(),
+            previous_state: state.last_network_state.lock().unwrap()["state"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            probe: String::new(),
             app: app.clone(),
             state: state.clone(),
             login_generation: login_operation_generation,
             network_generation: state.network_change_generation.load(Ordering::SeqCst),
         };
+        let generation = schedule_guard.network_generation;
+        let superseded = || {
+            state.network_change_generation.load(Ordering::SeqCst) != generation
+                || network_check_login_operation_superseded(&state, login_operation_generation)
+        };
         let progress = network_progress::Run::begin(
             &app,
             &state,
-            _schedule_guard.network_generation,
+            schedule_guard.network_generation,
             "正在核对认证网卡与 IP 地址",
         );
         let is_bg = app_is_in_background(&app, &state);
@@ -4378,41 +4375,6 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
             )
         };
         let _ = app.emit("countdown-tick", serde_json::json!({"status": "checking"}));
-        rust_log(
-            &app,
-            &state,
-            "网络",
-            &format!(
-                "[DEBUG] 开始检测网络连通性 (模式: {})",
-                if is_bg { "后台" } else { "前台" }
-            ),
-            "debug",
-        );
-
-        // Connectivity-only checks reuse the last details and avoid location-protected APIs.
-        #[cfg(target_os = "macos")]
-        if is_bg && !full_details {
-            rust_log(
-                &app,
-                &state,
-                "隐私",
-                "macOS 后台普通检测已跳过 SSID/BSSID，仅检查网络连通性",
-                "debug",
-            );
-        }
-        #[cfg(target_os = "macos")]
-        if is_bg && full_details {
-            rust_log(
-                &app,
-                &state,
-                "隐私",
-                "macOS 后台完整检测已触发，将重新核对当前物理接口",
-                "debug",
-            );
-        }
-        #[cfg(target_os = "android")]
-        let net_info = get_network_info(app.clone(), Some(full_details));
-        #[cfg(not(target_os = "android"))]
         let net_info = get_network_info(app.clone(), Some(full_details));
         let previous_network = state.last_network_state.lock().unwrap().clone();
         #[cfg(target_os = "android")]
@@ -4425,7 +4387,6 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
         let wifi_route_guard = AndroidWifiRouteGuard::bind_if_required(&net_info);
         let transport = network_transport(&net_info).to_string();
         let is_mobile_data = is_mobile_data_network(&net_info);
-        let was_mobile_data = is_mobile_data_network(&previous_network);
         #[cfg(target_os = "android")]
         let system_validated = net_info
             .get("validated")
@@ -4442,7 +4403,9 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
         #[cfg(target_os = "android")]
         let preserve_wifi_identity = false;
         #[cfg(not(target_os = "android"))]
-        let preserve_wifi_identity = !full_details && transport.eq_ignore_ascii_case("wifi");
+        let preserve_wifi_identity = !full_details
+            && transport.eq_ignore_ascii_case("wifi")
+            && connectivity::same_network(&previous_network, &net_info);
         let initial_ssid = if preserve_wifi_identity && raw_ssid.is_empty() {
             previous_network
                 .get("ssid")
@@ -4465,16 +4428,9 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
         .to_string();
         let mut current_bssid = initial_bssid;
 
-        let initial_ip = if preserve_wifi_identity && raw_ip.is_empty() {
-            previous_network
-                .get("ip")
-                .and_then(|value| value.as_str())
-                .unwrap_or("")
-        } else {
-            raw_ip
-        }
-        .to_string();
-        let mut current_ip = initial_ip;
+        // A detail-free poll still includes addresses. Never carry a stale
+        // IPv4 address over from a previous physical network.
+        let mut current_ip = raw_ip.to_string();
         #[cfg(target_os = "android")]
         let mut identity_fresh = net_info
             .get("identityFresh")
@@ -4499,67 +4455,10 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
         }
         if is_mobile_data {
             next_interval = mobile_data_check_interval(next_interval, is_bg);
-            rust_log(
-                &app,
-                &state,
-                "网络",
-                &format!(
-                    "{}移动数据网络，自动检测间隔为 {} 秒，校园网认证网关探测已停用",
-                    if was_mobile_data {
-                        "继续使用"
-                    } else {
-                        "检测到"
-                    },
-                    next_interval
-                ),
-                if was_mobile_data { "debug" } else { "info" },
-            );
         }
         state.countdown.store(next_interval, Ordering::SeqCst);
         let local_now = chrono::Local::now();
         let timestamp = local_now.format("%Y-%m-%d %H:%M:%S").to_string();
-
-        if full_details {
-            #[cfg(target_os = "android")]
-            rust_log(
-                &app,
-                &state,
-                "网络",
-                &format!(
-                    "[DEBUG] 完整检测网络详情: SSID={}, BSSID={}, IP={}, 传输类型={}, 系统验证={}",
-                    current_ssid, current_bssid, current_ip, transport, system_validated
-                ),
-                "debug",
-            );
-            #[cfg(not(target_os = "android"))]
-            rust_log(
-                &app,
-                &state,
-                "网络",
-                &format!(
-                    "[DEBUG] 完整检测网络详情: SSID={}, BSSID={}, IP={}",
-                    current_ssid, current_bssid, current_ip
-                ),
-                "debug",
-            );
-        } else {
-            #[cfg(target_os = "android")]
-            rust_log(
-                &app,
-                &state,
-                "网络",
-                &format!("[DEBUG] 后台间隔检测仅检查连通性，传输类型={}", transport),
-                "debug",
-            );
-            #[cfg(not(target_os = "android"))]
-            rust_log(
-                &app,
-                &state,
-                "网络",
-                "[DEBUG] 后台间隔检测仅检查连通性，复用上次网络详情",
-                "debug",
-            );
-        }
 
         let make_payload =
             |state_str: &str, login_type: Option<&LoginType>, ssid: &str, bssid: &str, ip: &str| {
@@ -4601,7 +4500,6 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
             let message =
                 "检测到非默认的待认证 Wi-Fi，但无法将请求绑定到该 Wi-Fi；已停止使用 VPN/移动数据结果";
             rust_log(&app, &state, "网络", message, "error");
-            state.is_checking.store(false, Ordering::SeqCst);
             state.non_campus_count.store(0, Ordering::SeqCst);
             let mut payload = make_payload(
                 "BjutCampus",
@@ -4627,66 +4525,38 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
         let connection = observation.wait(false).await;
         if connection.cancelled
             || state.network_change_generation.load(Ordering::SeqCst)
-                != _schedule_guard.network_generation
+                != schedule_guard.network_generation
         {
-            state.is_checking.store(false, Ordering::SeqCst);
             return;
         }
         let system_online = connection.online();
         let is_online = connection.authenticated_online();
-        if connection.require_physical && system_online && !connection.access_online() {
+        schedule_guard.probe = network_schedule::probe_summary(&net_info, &connection);
+
+        if superseded() {
             rust_log(
                 &app,
                 &state,
                 "网络",
-                "当前经系统其他路径可上网，所选校园网卡直连尚未通过，继续核对校园网状态",
-                "info",
-            );
-        }
-
-        rust_log(
-            &app,
-            &state,
-            "网络",
-            &format!(
-                "[DEBUG] 互联网可用性检测结果: {}",
-                if is_online {
-                    "连通 (Online)"
-                } else {
-                    "断开/受限"
-                }
-            ),
-            "debug",
-        );
-
-        if network_check_login_operation_superseded(&state, login_operation_generation) {
-            rust_log(
-                &app,
-                &state,
-                "网络",
-                "本轮网络检测已被新的手动登录或切换账号操作取代，忽略旧检测结果",
+                "网络或登录已变化，丢弃旧结果",
                 "debug",
             );
-            state.is_checking.store(false, Ordering::SeqCst);
             return;
         }
 
         let latest_network = get_network_info(app.clone(), Some(false));
         if !connectivity::same_network(&latest_network, &net_info) {
-            state.is_checking.store(false, Ordering::SeqCst);
-            schedule_network_change_readiness(app.clone(), state.clone(), false);
+            // One incomplete inventory must not recursively launch a full check.
+            schedule_guard.probe.clear();
+            #[cfg(desktop)]
+            state.interface_dirty.store(true, Ordering::Release);
+            #[cfg(not(desktop))]
+            schedule_network_change_readiness(app.clone(), state.clone(), false, "检测中切网");
             return;
         }
         state.system_online.store(system_online, Ordering::SeqCst);
         if is_online {
-            rust_log(
-                &app,
-                &state,
-                "网络",
-                "网络检测完毕: 互联网已连通 (Online)",
-                "info",
-            );
-            state.is_checking.store(false, Ordering::SeqCst);
+            network_events::record(&app, &state, "state", "已确认联网，保持后台检测");
             state.non_campus_count.store(0, Ordering::SeqCst);
             let payload = make_payload("Online", None, &current_ssid, &current_bssid, &current_ip);
             {
@@ -4700,14 +4570,7 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
         }
 
         if is_mobile_data {
-            rust_log(
-                &app,
-                &state,
-                "网络",
-                "移动数据未通过互联网连通性验证；已跳过全部校园网认证网关探测与自动登录",
-                "info",
-            );
-            state.is_checking.store(false, Ordering::SeqCst);
+            schedule_guard.probe.push_str(" 跳过校园认证");
             state.non_campus_count.store(0, Ordering::SeqCst);
             let payload = make_payload("Offline", None, &current_ssid, &current_bssid, &current_ip);
             {
@@ -4720,16 +4583,9 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
             return;
         }
 
-        rust_log(
-            &app,
-            &state,
-            "网络",
-            &format!(
-                "[DEBUG] 使用 VPN 共存兼容等级 {} 探测校园网网关",
-                compatibility.as_str()
-            ),
-            "debug",
-        );
+        schedule_guard
+            .probe
+            .push_str(&format!(" 兼容={}", compatibility.as_str()));
         progress.phase("正在探测校园认证网关，确认登录类型", 65);
         let detection = detect_login_type_details_rust(
             compatibility,
@@ -4738,15 +4594,8 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
             portal_route_context.as_ref(),
         )
         .await;
-        if network_check_login_operation_superseded(&state, login_operation_generation) {
-            rust_log(
-                &app,
-                &state,
-                "网络",
-                "认证网关探测期间开始了新的登录操作，已取消旧检测的后续自动登录",
-                "debug",
-            );
-            state.is_checking.store(false, Ordering::SeqCst);
+        if superseded() {
+            rust_log(&app, &state, "网络", "认证环境已变更，停止旧检测", "debug");
             return;
         }
         progress.phase("正在核对网关响应与当前网络身份", 82);
@@ -4860,13 +4709,9 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
             .and_then(|item| login_type_from_profile(&item.login_type))
             .unwrap_or_else(|| detected_login_type.clone());
         if let Some(profile) = profile.as_ref() {
-            rust_log(
-                &app,
-                &state,
-                "网络档案",
-                &format!("已匹配网络档案“{}”，使用其账号顺序与登录策略", profile.name),
-                "info",
-            );
+            schedule_guard
+                .probe
+                .push_str(&format!(" 档案={}", profile.name));
             let profile_interval = if is_bg {
                 profile.check_interval_bg
             } else {
@@ -4876,20 +4721,11 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
                 state.countdown.store(interval, Ordering::SeqCst);
             }
         }
-        rust_log(
-            &app,
-            &state,
-            "网络",
-            &format!(
-                "[DEBUG] 检测到校园网环境判定: {}",
-                if login_type != LoginType::Unknown {
-                    "需要登录认证"
-                } else {
-                    "非校园网/完全离线"
-                }
-            ),
-            "debug",
-        );
+        if login_type != LoginType::Unknown {
+            schedule_guard
+                .probe
+                .push_str(&format!(" 认证={}", login_type.display_name()));
+        }
 
         if type1_requires_maximum {
             state.non_campus_count.store(0, Ordering::SeqCst);
@@ -4919,12 +4755,11 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
             match login_type {
                 LoginType::Unknown => {
                     state.non_campus_count.store(0, Ordering::SeqCst);
-                    rust_log(
+                    network_events::record(
                         &app,
                         &state,
-                        "网络",
-                        "网络检测完毕: 离线或非校园网 (Offline)",
-                        "info",
+                        "state",
+                        "互联网探测失败，未识别到校园认证入口",
                     );
                     let payload =
                         make_payload("Offline", None, &current_ssid, &current_bssid, &current_ip);
@@ -4935,15 +4770,11 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
                     let _ = app.emit("network-state-change", payload);
                 }
                 _ => {
-                    rust_log(
+                    network_events::record(
                         &app,
                         &state,
-                        "网络",
-                        &format!(
-                            "检测到校园网登录页面 (认证方式: {})",
-                            login_type.display_name()
-                        ),
-                        "info",
+                        "state",
+                        "发现校园认证页面，当前需要核对认证",
                     );
                     let mut login_succeeded = false;
                     let mut login_failure_message: Option<String> = None;
@@ -5055,10 +4886,7 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
                                 let aborted_for_network_change = false;
                                 let mut aborted_for_new_login_operation = false;
                                 for acc in active_accounts {
-                                    if network_check_login_operation_superseded(
-                                        &state,
-                                        login_operation_generation,
-                                    ) {
+                                    if superseded() {
                                         aborted_for_new_login_operation = true;
                                         break;
                                     }
@@ -5099,10 +4927,7 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
                                         "info",
                                     );
                                     let login_guard = state.login_request_lock.lock().await;
-                                    if network_check_login_operation_superseded(
-                                        &state,
-                                        login_operation_generation,
-                                    ) {
+                                    if superseded() {
                                         drop(login_guard);
                                         aborted_for_new_login_operation = true;
                                         break;
@@ -5143,10 +4968,7 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
                                     )
                                     .await;
                                     drop(login_guard);
-                                    if network_check_login_operation_superseded(
-                                        &state,
-                                        login_operation_generation,
-                                    ) {
+                                    if superseded() {
                                         aborted_for_new_login_operation = true;
                                         break;
                                     }
@@ -5300,20 +5122,24 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
                         }
                     } else if auto_login_paused {
                         login_failure_message = Some("自动登录已临时暂停，请稍后重试".to_string());
-                        rust_log(&app, &state, "网络", "自动登录已临时暂停，忽略重连", "info");
+                        schedule_guard.probe.push_str(" 自动登录暂停");
                     } else {
-                        rust_log(&app, &state, "网络", "自动登录未开启，忽略重连", "info");
+                        schedule_guard.probe.push_str(" 自动登录关闭");
+                        network_events::record(
+                            &app,
+                            &state,
+                            "decision",
+                            "自动登录已关闭，因此未提交认证",
+                        );
                     }
-                    if network_check_login_operation_superseded(&state, login_operation_generation)
-                    {
+                    if superseded() {
                         rust_log(
                             &app,
                             &state,
                             "网络",
-                            "旧检测的自动登录阶段已被新的手动登录操作取代，不再覆盖控制台状态",
+                            "认证环境已变更，丢弃旧登录结果",
                             "debug",
                         );
-                        state.is_checking.store(false, Ordering::SeqCst);
                         return;
                     }
                     if login_succeeded {
@@ -5366,7 +5192,6 @@ async fn trigger_network_check(app: tauri::AppHandle, state: Arc<AppState>, full
                 }
             }
         }
-        state.is_checking.store(false, Ordering::SeqCst);
         #[cfg(desktop)]
         refresh_tray_menu(&app, &state);
     }));
@@ -5507,7 +5332,7 @@ fn sync_config(
         state.countdown.store(new_interval, Ordering::SeqCst);
     }
     if stack_changed {
-        schedule_network_change_readiness(app, state.inner().clone(), false);
+        schedule_network_change_readiness(app, state.inner().clone(), false, "认证地址族");
     }
     Ok(())
 }
@@ -5828,7 +5653,7 @@ async fn restart_lgn_adapter(
         drop(login_guard);
         drop(operation_guard);
         if result.is_ok() {
-            schedule_network_change_readiness(app, state.inner().clone(), false);
+            schedule_network_change_readiness(app, state.inner().clone(), false, "网卡修复");
         }
         result
     }
@@ -5982,7 +5807,7 @@ fn trigger_manual_check(app: tauri::AppHandle, state: tauri::State<Arc<AppState>
     let app_clone = app.clone();
     let state_clone = state.inner().clone();
     tauri::async_runtime::spawn(async move {
-        trigger_network_check(app_clone, state_clone, true).await;
+        trigger_network_check(app_clone, state_clone, true, "手动").await;
     });
 }
 
@@ -6339,17 +6164,16 @@ fn emit_session_network_state(
     state_name: &str,
     login_type: &LoginType,
 ) {
-    let payload = serde_json::json!({
-        "state": state_name,
-        "loginType": login_type.as_str(),
-        "interfaceName": network["interfaceName"],
-        "transport": network["transport"],
-        "systemOnline": state.system_online.load(Ordering::SeqCst),
-        "ssid": network.get("ssid").and_then(|value| value.as_str()).unwrap_or(""),
-        "bssid": network.get("bssid").and_then(|value| value.as_str()).unwrap_or(""),
-        "ip": network.get("ip").and_then(|value| value.as_str()).unwrap_or(""),
-        "timestamp": chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-    });
+    // Keep the same physical identifiers as a periodic check. Dropping
+    // handles, IPv6 or route data here makes the next poll look like a switch.
+    let mut payload = network.clone();
+    payload["state"] = state_name.into();
+    payload["loginType"] = login_type.as_str().into();
+    payload["systemOnline"] = state.system_online.load(Ordering::SeqCst).into();
+    payload["timestamp"] = chrono::Local::now()
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string()
+        .into();
     *state.last_network_state.lock().unwrap() = payload.clone();
     let _ = app.emit("network-state-change", payload);
     #[cfg(desktop)]
@@ -6882,7 +6706,12 @@ async fn manual_login_inner(
                     {
                         health.invalidate("认证后检测到网络切换，请重新检测");
                         let _ = app.emit("link-health", &health);
-                        schedule_network_change_readiness(app.clone(), state.clone(), false);
+                        schedule_network_change_readiness(
+                            app.clone(),
+                            state.clone(),
+                            false,
+                            "检测中切网",
+                        );
                         return Ok(ManualLoginResult {
                             success: true,
                             message: format!("{message}；认证已接受，但网络已切换，请重新检测"),
@@ -6892,7 +6721,12 @@ async fn manual_login_inner(
                         message.push_str("；公网连通性尚未通过验证");
                     }
                 } else {
-                    schedule_network_change_readiness(app.clone(), state.clone(), false);
+                    schedule_network_change_readiness(
+                        app.clone(),
+                        state.clone(),
+                        false,
+                        "检测中切网",
+                    );
                     return Ok(ManualLoginResult {
                         success: true,
                         message: format!("{message}；认证后网卡发生变化，请重新检测"),
@@ -6934,7 +6768,12 @@ async fn manual_login_inner(
                         );
                         let net_info = get_network_info(app.clone(), Some(true));
                         if ensure_same_network_identity(&trusted_identity, &net_info).is_err() {
-                            schedule_network_change_readiness(app.clone(), state.clone(), false);
+                            schedule_network_change_readiness(
+                                app.clone(),
+                                state.clone(),
+                                false,
+                                "检测中切网",
+                            );
                             return Ok(ManualLoginResult {
                                 success: false,
                                 message: "核对已有会话时网卡发生变化，请重新检测".to_string(),
@@ -7355,7 +7194,13 @@ fn emit_billing_center_progress(
     message: &str,
     percent: u8,
 ) {
-    rust_log(app, state, "计费", message, "info");
+    rust_log(
+        app,
+        state,
+        "计费",
+        &format!("{percent}% · {message}"),
+        if percent >= 100 { "info" } else { "debug" },
+    );
     let _ = app.emit(
         "billing-center-progress",
         serde_json::json!({ "message": message, "percent": percent.min(100) }),
@@ -7366,6 +7211,7 @@ fn emit_billing_center_progress(
 async fn discover_current_campus_account(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<AppState>>,
+    expected_account: Option<String>,
 ) -> Result<Option<serde_json::Value>, String> {
     *state.pending_discovered_account.lock().await = None;
     if ensure_billing_foreground(&state).is_err() {
@@ -7375,9 +7221,21 @@ async fn discover_current_campus_account(
         let config = state.config.read().unwrap();
         effective_vpn_compatibility(&config)
     };
+    let network = get_network_info(app.clone(), Some(false));
+    #[cfg(target_os = "android")]
+    let binding = AndroidWifiRouteGuard::bind_if_required(&network);
+    #[cfg(target_os = "android")]
+    if binding.failed() {
+        return Ok(None);
+    }
+    let route = portal_route_context_from_network(&network)?;
     let request = tokio::time::timeout(
         std::time::Duration::from_secs(25),
-        billing::discover_current_campus_account(compatibility),
+        billing::discover_current_campus_account(
+            compatibility,
+            route.as_ref(),
+            expected_account.as_deref(),
+        ),
     );
     let background = billing_runtime::wait_for_background(&state.is_in_background);
     futures_util::pin_mut!(request, background);
@@ -7397,6 +7255,9 @@ async fn discover_current_campus_account(
     };
     match result {
         Ok(Ok(Some(account))) => {
+            if !connectivity::same_network(&network, &get_network_info(app.clone(), Some(false))) {
+                return Ok(None);
+            }
             let user = account.user.clone();
             let Some(password) = account.pass else {
                 rust_log(
@@ -7404,9 +7265,9 @@ async fn discover_current_campus_account(
                     &state,
                     "账号",
                     if account.password_is_temporary {
-                        "已识别当前校园网账号，但 dashboard 仅返回临时密码字段；等待用户自行补录密码"
+                        "账号已识别 · 临时密码，需手动补录"
                     } else {
-                        "已识别当前校园网账号，但 dashboard 未提供可保存的密码；等待用户自行补录密码"
+                        "账号已识别 · 无可用密码，需手动补录"
                     },
                     "info",
                 );
@@ -7415,13 +7276,7 @@ async fn discover_current_campus_account(
                     "passwordRequired": true
                 })));
             };
-            rust_log(
-                &app,
-                &state,
-                "账号",
-                "已识别当前校园网会话中的账号，等待用户确认是否保存",
-                "info",
-            );
+            rust_log(&app, &state, "账号", "账号已识别 · 等待确认保存", "info");
             let token_seed = format!(
                 "{}:{}:{:?}",
                 user,
@@ -7825,14 +7680,10 @@ fn schedule_network_change_readiness(
     app: tauri::AppHandle,
     state: Arc<AppState>,
     address_settled: bool,
+    reason: &'static str,
 ) {
     connectivity::invalidate(&app, &state);
-    network_events::record(
-        &app,
-        &state,
-        "change",
-        "网络变化或网卡选择已更新，正在等待地址稳定并重新检测",
-    );
+    network_events::record(&app, &state, "change", &format!("{reason}，重新核对网络"));
     state.network_schedule.lock().unwrap().reset();
     *state.link_health.lock().unwrap() = None;
     let generation = state
@@ -7863,60 +7714,34 @@ fn schedule_network_change_readiness(
     let _ = app.emit("network-state-change", checking_payload);
 
     tauri::async_runtime::spawn(async move {
-        let mut ready_ip = if address_settled {
-            get_local_ip(app.clone())
-        } else {
-            String::new()
-        };
-        for attempt in 1..=if address_settled { 0 } else { 10 } {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            if state.network_change_generation.load(Ordering::SeqCst) != generation {
-                return;
+        if !address_settled {
+            for attempt in 1..=10 {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                if state.network_change_generation.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                if !get_local_ip(app.clone()).is_empty() {
+                    progress.phase("已取得物理网卡 IP，准备完整检测", 20);
+                    break;
+                }
+                progress.phase(&format!("等待 IP 分配（{attempt}/10）"), 5 + attempt);
+                if attempt == 10 {
+                    rust_log(
+                        &app,
+                        &state,
+                        "网络",
+                        &format!("{reason} · 网卡地址等待 10 s 超时"),
+                        "warning",
+                    );
+                }
             }
-            // Use the same physical address observation as the change poll.
-            // The full check and portal authentication handle stack readiness.
-            ready_ip = get_local_ip(app.clone());
-            if !ready_ip.is_empty() {
-                progress.phase("已取得物理网卡 IP，准备完整检测", 20);
-                rust_log(
-                    &app,
-                    &state,
-                    "网络",
-                    &format!(
-                        "网络变化后第 {attempt} 次检查取得新的物理接口地址：{ready_ip}，开始完整检测"
-                    ),
-                    "info",
-                );
-                break;
-            }
-            progress.phase(
-                &format!("正在等待新的 IP 分配（第 {attempt}/10 次检查）"),
-                5 + attempt,
-            );
-            rust_log(
-                &app,
-                &state,
-                "网络",
-                &format!("网络变化后第 {attempt}/10 次检查仍未取得物理接口地址"),
-                "debug",
-            );
         }
         if state.network_change_generation.load(Ordering::SeqCst) != generation {
             return;
         }
-        if ready_ip.is_empty() && !address_settled {
-            rust_log(
-                &app,
-                &state,
-                "网络",
-                "网络变化后连续 10 次仍未取得物理接口地址，将执行一次完整检测以更新网络状态",
-                "info",
-            );
-        }
-        *state.last_known_ip.lock().unwrap() = Some(ready_ip);
         state.network_change_waiting.store(false, Ordering::SeqCst);
         progress.handoff();
-        trigger_network_check(app, state, true).await;
+        trigger_network_check(app, state, true, reason).await;
     });
 }
 
@@ -7927,20 +7752,30 @@ fn notify_network_change(
     source: Option<String>,
     address_settled: Option<bool>,
 ) {
-    state.is_suspended.store(false, Ordering::SeqCst);
-    state.non_campus_count.store(0, Ordering::SeqCst);
-    rust_log(
-        &app,
-        &state,
-        "网络",
-        &format!(
-            "收到{}网络变化事件，准备重新检测",
-            source.unwrap_or_else(|| "系统".to_string()),
-        ),
-        "info",
-    );
-    let settled = cfg!(target_os = "android") && address_settled.unwrap_or(false);
-    schedule_network_change_readiness(app, state.inner().clone(), settled);
+    if !state.config.read().unwrap().wifi_change_detect {
+        return;
+    }
+    #[cfg(desktop)]
+    {
+        let _ = (app, source, address_settled);
+        state.interface_dirty.store(true, Ordering::Release);
+    }
+    #[cfg(not(desktop))]
+    {
+        state.is_suspended.store(false, Ordering::SeqCst);
+        state.non_campus_count.store(0, Ordering::SeqCst);
+        let reason = match source.as_deref() {
+            Some("Android NetworkCallback") => "Android 网络变化",
+            Some("浏览器 offline") => "系统离线",
+            _ => "网络变化",
+        };
+        schedule_network_change_readiness(
+            app,
+            state.inner().clone(),
+            address_settled.unwrap_or(false),
+            reason,
+        );
+    }
 }
 
 #[tauri::command]
@@ -8256,7 +8091,7 @@ async fn tray_manual_login(app: tauri::AppHandle, state: Arc<AppState>) {
                 "校园网登录成功",
                 &format!("账号：{}", account.user),
             );
-            trigger_network_check(app, state, true).await;
+            trigger_network_check(app, state, true, "登录复核").await;
         }
         Ok((false, message)) => {
             record_account_failure(&app, &state, &account.user, &message);
@@ -8417,7 +8252,9 @@ pub fn run() {
             login_progress: login_progress::LoginProgressControl::default(),
             login_request_lock: tokio::sync::Mutex::new(()),
             is_suspended: AtomicBool::new(false),
-            last_known_ip: Mutex::new(None),
+            #[cfg(desktop)]
+            interface_dirty: AtomicBool::new(false),
+            startup_check_started: AtomicBool::new(false),
             non_campus_count: AtomicU32::new(0),
             is_in_background: AtomicBool::new(false),
             link_health: Mutex::new(None),
@@ -8479,7 +8316,7 @@ pub fn run() {
 
         initialize_log_history(&app_handle, &state_clone);
         #[cfg(desktop)]
-        native_network::start(app_handle.clone(), state_clone.clone());
+        native_network::start(state_clone.clone());
         *state_clone.device_usage.lock().unwrap() = device_usage::load(&app_handle);
         tauri::async_runtime::spawn(device_usage::run(app_handle.clone(), state_clone.clone()));
 
@@ -8487,8 +8324,10 @@ pub fn run() {
         let loop_handle = app_handle.clone();
         let loop_state = state_clone.clone();
         tauri::async_runtime::spawn(async move {
-            #[cfg(not(target_os = "android"))]
+            #[cfg(desktop)]
             let mut wifi_check_counter = 0;
+            #[cfg(desktop)]
+            let mut links = native_network::ChangeFilter::default();
             let mut previous_tick = std::time::SystemTime::now();
             loop {
                 let relaxed = loop_state.is_in_background.load(Ordering::SeqCst)
@@ -8503,13 +8342,17 @@ pub fn run() {
                 tokio::time::sleep(std::time::Duration::from_secs(tick_seconds)).await;
                 let elapsed = previous_tick.elapsed().unwrap_or_default();
                 previous_tick = std::time::SystemTime::now();
-                if elapsed.as_secs() > 20 {
-                    loop_state.is_suspended.store(false, Ordering::SeqCst);
-                    schedule_network_change_readiness(
-                        loop_handle.clone(),
-                        loop_state.clone(),
-                        false,
-                    );
+                // Android can freeze the WebView process repeatedly in Doze. A
+                // late timer advances the countdown, it is not a network event.
+                let elapsed_seconds = elapsed.as_secs().clamp(1, i32::MAX as u64) as i32;
+                #[cfg(target_os = "android")]
+                if (loop_state.is_in_background.load(Ordering::SeqCst)
+                    || loop_state.countdown.load(Ordering::SeqCst) <= elapsed_seconds
+                    || loop_state.pending_full_check.load(Ordering::SeqCst))
+                    && call_android_network_helper_bool("backgroundMonitorActive")
+                {
+                    // onPause can run before the WebView posts its visibility
+                    // event. Recheck native ownership when the timer is due.
                     continue;
                 }
                 if loop_state.manual_login_in_progress.load(Ordering::SeqCst) {
@@ -8533,82 +8376,52 @@ pub fn run() {
                         "执行等待中的完整网络检测",
                         "debug",
                     );
-                    trigger_network_check(loop_handle.clone(), loop_state.clone(), true).await;
+                    trigger_network_check(
+                        loop_handle.clone(),
+                        loop_state.clone(),
+                        true,
+                        "合并检测",
+                    )
+                    .await;
                     continue;
                 }
 
-                // Android's native observer already polls the same selected links.
-                #[cfg(not(target_os = "android"))]
+                #[cfg(desktop)]
                 {
-                    wifi_check_counter += tick_seconds as i32;
-                    let mobile_data_active =
-                        is_mobile_data_network(&loop_state.last_network_state.lock().unwrap());
-                    let interface_poll_interval = if mobile_data_active {
-                        30
-                    } else {
-                        loop_state
-                            .network_schedule
-                            .lock()
-                            .unwrap()
-                            .plan
-                            .interface_poll_seconds
-                    };
-                    if wifi_check_counter >= interface_poll_interval {
+                    wifi_check_counter = i32::saturating_add(wifi_check_counter, elapsed_seconds);
+                    let interval = loop_state
+                        .network_schedule
+                        .lock()
+                        .unwrap()
+                        .plan
+                        .interface_poll_seconds;
+                    if is_chk {
+                        // Do not consume notifications before the in-flight
+                        // check publishes its result.
+                        links = native_network::ChangeFilter::default();
+                    } else if loop_state.interface_dirty.swap(false, Ordering::AcqRel)
+                        || links.pending()
+                        || wifi_check_counter >= interval
+                    {
                         wifi_check_counter = 0;
-                        let wifi_change_detect = {
-                            let cfg = loop_state.config.read().unwrap();
-                            cfg.wifi_change_detect
-                        };
-                        if wifi_change_detect {
-                            let (ip_changed, current_ip, last_ip) = {
-                                let current_ip = get_local_ip(loop_handle.clone());
-                                let mut last_ip_lock = loop_state.last_known_ip.lock().unwrap();
-                                let last_ip = last_ip_lock.clone();
-                                let changed =
-                                    network_ip_observation_changed(last_ip.as_deref(), &current_ip);
-                                // Preserve the empty state as an observation. This
-                                // makes an interface transition old -> empty -> new
-                                // visible instead of treating the new address as a
-                                // fresh startup value and skipping the full check.
-                                *last_ip_lock = Some(current_ip.clone());
-                                (changed, current_ip, last_ip)
-                            };
-                            rust_log(
-                                &loop_handle,
-                                &loop_state,
-                                "网络",
-                                &format!(
-                                    "[DEBUG] 执行网络接口变更检测。当前 IP: {} (上次 IP: {})",
-                                    current_ip,
-                                    last_ip.as_deref().unwrap_or("空")
-                                ),
-                                "debug",
-                            );
-                            if ip_changed {
-                                rust_log(
-                                    &loop_handle,
-                                    &loop_state,
-                                    "网络",
-                                    &format!(
-                                        "检测到局域网 IP 发生变更: {} -> {}，等待地址稳定...",
-                                        last_ip.unwrap_or_default(),
-                                        if current_ip.is_empty() {
-                                            "未分配"
-                                        } else {
-                                            &current_ip
-                                        }
-                                    ),
-                                    "info",
-                                );
+                        if loop_state.config.read().unwrap().wifi_change_detect {
+                            let current = native_network::observe_link(&loop_handle);
+                            let previous = loop_state.last_network_state.lock().unwrap().clone();
+                            if let Some(reason) = links.observe(&previous, current) {
                                 loop_state.is_suspended.store(false, Ordering::SeqCst);
                                 loop_state.non_campus_count.store(0, Ordering::SeqCst);
+                                // Both reads have settled. Do not add another ten
+                                // seconds of polling when the link is truly gone.
                                 schedule_network_change_readiness(
                                     loop_handle.clone(),
                                     loop_state.clone(),
-                                    false,
+                                    true,
+                                    reason,
                                 );
                                 continue;
                             }
+                        } else {
+                            links = native_network::ChangeFilter::default();
                         }
                     }
                 }
@@ -8625,7 +8438,13 @@ pub fn run() {
                         );
                         loop_state.is_suspended.store(false, Ordering::SeqCst);
                         loop_state.non_campus_count.store(0, Ordering::SeqCst);
-                        trigger_network_check(loop_handle.clone(), loop_state.clone(), true).await;
+                        trigger_network_check(
+                            loop_handle.clone(),
+                            loop_state.clone(),
+                            true,
+                            "恢复前台",
+                        )
+                        .await;
                         continue;
                     }
                     if is_susp {
@@ -8635,18 +8454,21 @@ pub fn run() {
                     }
                     let val = loop_state
                         .countdown
-                        .fetch_sub(tick_seconds as i32, Ordering::SeqCst);
-                    let current_countdown = val - tick_seconds as i32;
+                        .fetch_sub(elapsed_seconds, Ordering::SeqCst);
+                    let current_countdown = val.saturating_sub(elapsed_seconds);
                     if current_countdown <= 0 {
-                        rust_log(
-                            &loop_handle,
-                            &loop_state,
-                            "网络",
-                            "[DEBUG] 倒计时归零，触发自动网络连通性检测",
-                            "debug",
-                        );
-                        trigger_network_check(loop_handle.clone(), loop_state.clone(), !is_bg)
-                            .await;
+                        let source = if elapsed_seconds > 20 {
+                            "唤醒到期"
+                        } else {
+                            "定时"
+                        };
+                        trigger_network_check(
+                            loop_handle.clone(),
+                            loop_state.clone(),
+                            !is_bg,
+                            source,
+                        )
+                        .await;
                     } else {
                         let _ = loop_handle.emit(
                             "countdown-tick",
@@ -8666,9 +8488,14 @@ pub fn run() {
         let init_handle = app_handle.clone();
         let init_state = state_clone.clone();
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            let full_details = !app_is_in_background(&init_handle, &init_state);
-            trigger_network_check(init_handle, init_state, full_details).await;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            if !init_state
+                .startup_check_started
+                .swap(true, Ordering::SeqCst)
+            {
+                let full_details = !app_is_in_background(&init_handle, &init_state);
+                trigger_network_check(init_handle, init_state, full_details, "启动").await;
+            }
         });
 
         if let Some(window) = _app.get_webview_window("main") {
@@ -8749,7 +8576,7 @@ pub fn run() {
                         let state = app.state::<Arc<AppState>>().inner().clone();
                         let app_handle = app.clone();
                         tauri::async_runtime::spawn(async move {
-                            trigger_network_check(app_handle, state, true).await;
+                            trigger_network_check(app_handle, state, true, "手动").await;
                         });
                     } else if event.id == "login" {
                         let state = app.state::<Arc<AppState>>().inner().clone();
@@ -9202,6 +9029,8 @@ mod tests {
             "http://github.com/key-zhzr/BJUT-Auto-Login/releases/latest/download/latest.json",
             "https://example.com/key-zhzr/BJUT-Auto-Login/releases/latest/download/latest.json",
             "https://github.com/key-zhzr/BJUT-Auto-Login/releases/download/v0.1.5/app.json",
+            "https://github.com/key-zhzr/BJUT-Auto-Login/releases/download/v0.1.6/other/latest.json",
+            "https://github.com/key-zhzr/BJUT-Auto-Login/releases/download/main/latest.json",
             "https://github.com/key-zhzr/BJUT-Auto-Login/releases/latest/download/latest.json?x=1",
         ] {
             assert!(!is_official_update_manifest_endpoint(

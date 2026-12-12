@@ -199,6 +199,7 @@ export interface UpdateTarget {
   format: string;
   currentVersion: string;
   currentBuildTimestamp?: number;
+  currentReleaseTag?: string;
 }
 
 export interface UpdateProgress {
@@ -342,11 +343,16 @@ export interface CountdownPayload {
 }
 
 export interface NetworkStatePayload {
+  adapterId?: string | null;
   state: 'Checking' | 'Online' | 'BjutCampus' | 'Offline';
   loginType?: string;
   ssid?: string;
   bssid?: string;
   ip?: string;
+  ipv6?: string[];
+  networkId?: string;
+  physicalNetworkHandle?: string;
+  transport?: string;
   timestamp?: string;
   loginMessage?: string;
   interfaceName?: string;

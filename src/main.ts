@@ -78,6 +78,7 @@ import { missingImportedCredentialUsers } from './config-backup';
 import { scanConfigQr, showConfigQr } from './config-qr-view';
 import { decryptExport } from './config-crypto';
 import { CustomSelect } from './custom-select';
+import { AccountDiscovery } from './account-discovery';
 import {
   applyAppearance, normalizeAccentColor, normalizeAppearanceColorMode, normalizeAppTheme,
   observeSystemColorScheme,
@@ -90,8 +91,7 @@ import { formatBuildTimestamp, formatBytes, isBuildTimestamp, renderReleaseNotes
 import {
   isUpdateCheckCancelledError,
   loadGitHubReleases,
-  officialReleaseManifestUrl,
-  releaseFromOfficialManifest,
+  findReinstallPackage,
   selectCompatibleUpdate,
   selectOfficialUpdate,
   UpdateCheckCancelledError,
@@ -529,15 +529,32 @@ function saveAccountsInBackground(accs: AccountView[]) {
   });
 }
 
+function clearDiscoveredAccount() {
+  const previous = discoveredCampusAccount;
+  discoveredCampusAccount = null;
+  syncDiscoveredAccountCard(false);
+  if (previous?.token) {
+    void invoke('reject_discovered_campus_account', { token: previous.token }).catch(() => undefined);
+  }
+}
+
 function scheduleCurrentCampusAccountDiscovery() {
-  if (!window.__TAURI__ || currentNetworkState !== NetworkState.Online) return;
-  if (campusAccountDiscoveryPromise) return;
-  const now = Date.now();
-  if (now - lastCampusAccountDiscoveryAt < 60_000) return;
-  lastCampusAccountDiscoveryAt = now;
-  campusAccountDiscoveryPromise = discoverAndOfferCurrentCampusAccount()
-    .catch(error => console.debug('Current campus account discovery skipped:', error))
-    .finally(() => { campusAccountDiscoveryPromise = null; });
+  if (!window.__TAURI__ || !persistedConfigurationReady || document.hidden
+    || currentNetworkState !== NetworkState.Online || campusAccountDiscoveryPromise || userInfoLoading) return;
+  const { revision, account } = discovery;
+  if (account && accountsCache.some(saved => saved.user === account)) return;
+  if (!discovery.begin(Date.now())) return;
+  campusAccountDiscoveryPromise = discoverAndOfferCurrentCampusAccount(revision, account)
+    .catch(error => {
+      // A malformed or mismatched dashboard must not trigger another SSO
+      // session on the next timer. Never mark a newer link as finished.
+      if (revision === discovery.revision) discovery.complete();
+      console.debug('Current campus account discovery skipped:', error);
+    })
+    .finally(() => {
+      campusAccountDiscoveryPromise = null;
+      if (revision !== discovery.revision) scheduleCurrentCampusAccountDiscovery();
+    });
 }
 
 let discoveredCampusAccount: DiscoveredCampusAccount | null = null;
@@ -568,13 +585,17 @@ function syncDiscoveredAccountCard(autoAnchor = true) {
   renderIcons(card);
 }
 
-async function discoverAndOfferCurrentCampusAccount() {
-  const candidate = await invoke<DiscoveredCampusAccount | null>('discover_current_campus_account');
-  if (!candidate?.user) {
-    discoveredCampusAccount = null;
-    syncDiscoveredAccountCard();
+async function discoverAndOfferCurrentCampusAccount(revision: number, account: string) {
+  const candidate = await invoke<DiscoveredCampusAccount | null>('discover_current_campus_account', {
+    expectedAccount: account || null,
+  });
+  if (!candidate?.user) return;
+  if (revision !== discovery.revision || (account && candidate.user !== account)) {
+    if (revision === discovery.revision) discovery.complete();
+    if (candidate.token) await invoke('reject_discovered_campus_account', { token: candidate.token }).catch(() => undefined);
     return;
   }
+  discovery.complete(candidate.user);
   const existingIndex = accountsCache.findIndex(account => account.user === candidate.user);
   localStorage.removeItem(FIRST_LAUNCH_ACCOUNT_DISCOVERY_KEY);
   if (existingIndex >= 0) {
@@ -631,7 +652,12 @@ async function acceptDiscoveredCampusAccount() {
     renderAccounts();
     log('账号管理', `账号 ${candidate.user} 已保存到安全凭据存储`, 'success');
   } catch (error) {
-    description.textContent = `账号保存失败：${String(error)}`;
+    if (discoveredCampusAccount === candidate && String(error).includes('已失效')) {
+      discoveredCampusAccount = { user: candidate.user, passwordRequired: true };
+      syncDiscoveredAccountCard(false);
+    } else {
+      description.textContent = '账号保存失败，' + String(error);
+    }
     acceptButton.disabled = false;
   }
 }
@@ -718,7 +744,7 @@ async function runCancellableUpdateQuery<T>(
   }
   const controller = new AbortController();
   let abortedByUser = false;
-  activeUpdateQueryController = {
+  const active = {
     abort: () => {
       if (abortedByUser) return;
       abortedByUser = true;
@@ -729,6 +755,7 @@ async function runCancellableUpdateQuery<T>(
       }
     },
   };
+  activeUpdateQueryController = active;
   setUpdateQueryProgressVisible(true, statusText);
   try {
     if (window.__TAURI__) {
@@ -744,8 +771,10 @@ async function runCancellableUpdateQuery<T>(
     }
     throw error;
   } finally {
-    activeUpdateQueryController = null;
-    setUpdateQueryProgressVisible(false);
+    if (activeUpdateQueryController === active) {
+      activeUpdateQueryController = null;
+      setUpdateQueryProgressVisible(false);
+    }
   }
 }
 
@@ -754,6 +783,7 @@ async function queryLatestCandidateForChannel(
   signal?: AbortSignal,
   onFallbackLog?: (message: string) => void,
 ): Promise<DiscoveredUpdateInfo | { target: UpdateTarget; candidate: null }> {
+  const started = performance.now();
   const target = await invoke<UpdateTarget>('get_update_target');
   if (signal?.aborted) throw new UpdateCheckCancelledError();
   const readManifest = (url: string) => {
@@ -762,29 +792,43 @@ async function queryLatestCandidateForChannel(
   };
   const includePrereleases = channel !== 'release';
   let candidate;
+  let via = '发布页';
   try {
-    const loaded = await loadGitHubReleases(20, { signal });
-    if (loaded.warning && onFallbackLog) onFallbackLog(loaded.warning);
-    candidate = await selectCompatibleUpdate(loaded.releases, target, includePrereleases, readManifest, signal);
-    if (!candidate && !loaded.releases.some(release => !release.draft && !release.prerelease && selectUpdateAsset(release.assets, target))) {
+    const tags = await invoke<string[]>('fetch_official_release_tags').catch(error => {
+      if (signal?.aborted || isUpdateCheckCancelledError(error)) throw new UpdateCheckCancelledError();
+      if (includePrereleases) throw error;
+      return [];
+    });
+    if (signal?.aborted) throw new UpdateCheckCancelledError();
+    if (!tags.length) {
+      if (includePrereleases) throw new Error('GitHub 发布页与订阅均未提供预览标签');
+      via = 'Latest';
+    }
+    candidate = await selectOfficialUpdate(tags, target, includePrereleases, readManifest, signal);
+  } catch (webError) {
+    if (signal?.aborted || isUpdateCheckCancelledError(webError)) throw new UpdateCheckCancelledError();
+    // Try the API only if the release page, feed or required manifests failed.
+    try {
+      const loaded = await loadGitHubReleases(20, { signal, timeoutMs: 6000 });
+      if (loaded.warning) onFallbackLog?.(loaded.warning);
+      via = loaded.source === 'api' ? 'API 备用' : '发布缓存';
+      candidate = await selectCompatibleUpdate(loaded.releases, target, includePrereleases, readManifest, signal);
+      if (!candidate && !loaded.releases.some(release => !release.draft && !release.prerelease && selectUpdateAsset(release.assets, target))) {
+        via = 'Latest';
+        candidate = await selectOfficialUpdate([], target, false, readManifest, signal);
+      }
+    } catch (apiError) {
+      if (signal?.aborted || isUpdateCheckCancelledError(apiError)) throw new UpdateCheckCancelledError();
+      if (includePrereleases || via === 'Latest') throw webError;
+      via = 'Latest';
       candidate = await selectOfficialUpdate([], target, false, readManifest, signal);
     }
-  } catch (apiError) {
-    if (signal?.aborted || isUpdateCheckCancelledError(apiError)) {
-      throw new UpdateCheckCancelledError();
-    }
-    const tags = includePrereleases
-      ? await invoke<string[]>('fetch_official_release_tags').catch(tagErr => {
-        if (signal?.aborted || isUpdateCheckCancelledError(tagErr)) {
-          throw new UpdateCheckCancelledError();
-        }
-        return [] as string[];
-      })
-      : [];
-    candidate = await selectOfficialUpdate(tags, target, includePrereleases, readManifest, signal);
-    if (onFallbackLog) {
-      onFallbackLog(`${String(apiError)}；已改用 GitHub 官方发布订阅和签名更新清单`);
-    }
+  }
+  if (signal) {
+    const result = candidate ? candidate.release.tag_name : '无新构建';
+    log('更新', [result, includePrereleases ? '含预览' : '正式版', via,
+      target.platform + '/' + target.arch, Math.round(performance.now() - started) + ' ms'].join(' · '),
+      candidate ? 'success' : 'info');
   }
   if (!candidate) {
     return { target, candidate: null };
@@ -1009,6 +1053,10 @@ async function showUpdateDialog(
     return chip;
   };
   addChip(`当前 v${target.currentVersion}`);
+  if (reinstall && isBuildTimestamp(options.buildTimestamp) && isBuildTimestamp(target.currentBuildTimestamp)
+    && options.buildTimestamp !== target.currentBuildTimestamp) {
+    addChip('同版本的其他构建', 'is-accent');
+  }
   addChip(`${target.platform}/${target.arch}`);
   const sizeChip = addChip(asset.size > 0 ? formatBytes(asset.size) : '正在读取大小…', 'update-meta-size');
   if (installAvailable && target.platform !== 'android') {
@@ -1575,17 +1623,17 @@ function applyNetworkStatePayload(data: NetworkStatePayload) {
     networkDetail.textContent += '；当前经其他网络上网，所选校园网卡仍需核对认证';
   }
   isChecking = false;
+  if (discovery.observeNetwork(data)) {
+    userInfoRequestId++;
+    clearDiscoveredAccount();
+  }
   if (state !== NetworkState.Checking) {
     // Dashboard session data is a separate read-only signal. Try it on VPN,
     // ordinary Wi-Fi and unclassified networks too; automatic-login trust
     // heuristics must not suppress an otherwise reachable portal session.
     updateUserInfo(state === NetworkState.Online && loginType !== LoginType.Unknown).catch(() => {});
   }
-  if (state === NetworkState.Online) {
-    if (persistedConfigurationReady) scheduleCurrentCampusAccountDiscovery();
-  } else {
-    updateTopUpPackageAction();
-  }
+  if (state !== NetworkState.Online) updateTopUpPackageAction();
 
   const moreSsid = document.getElementById('more-ssid');
   const moreBssid = document.getElementById('more-bssid');
@@ -1691,7 +1739,7 @@ async function initializeRustEvents() {
     })),
     settle('运行日志事件', listen<AppLogEntry>('log-event', event => {
       const data = event.payload;
-      virtualLogs.append({ time: data.time, module: data.module, message: data.message, type: data.type });
+      virtualLogs.append(data);
     })),
     settle('更新进度事件', listen<UpdateProgress>('update-progress', event => {
       updateUpdateProgress(event.payload);
@@ -2285,7 +2333,7 @@ let dashboardLayout: DashboardLayoutController | null = null;
 let flowCardModeOverride: FlowCardDisplayMode | null = null;
 let activeBillingWorkbenchSection: BillingWorkbenchSection = 'overview';
 let campusAccountDiscoveryPromise: Promise<void> | null = null;
-let lastCampusAccountDiscoveryAt = 0;
+const discovery = new AccountDiscovery();
 const FIRST_LAUNCH_ACCOUNT_DISCOVERY_KEY = 'bjut_first_launch_account_discovery_pending';
 const DISMISSED_DISCOVERED_ACCOUNT_KEY = 'bjut_dismissed_discovered_account';
 const UNIFIED_AUTH_PASSWORD_POLICY: BillingPasswordPolicy = {
@@ -5681,7 +5729,6 @@ function setupEventListeners() {
       if (revealActiveUpdateDownload()) return;
       const channel = settingUpdateChannel.value === 'prerelease' ? 'prerelease' : 'release';
       hasCheckedUpdatesThisSession = true;
-      log('系统', `正在检查更新 (通道: ${channel === 'release' ? '正式版' : '预览版'})...`);
       btnCheckUpdate.disabled = true;
       const label = btnCheckUpdate.querySelector('span');
       if (label) label.textContent = '检查中…';
@@ -5699,14 +5746,12 @@ function setupEventListeners() {
           pendingDiscoveredUpdate = null;
           renderDiscoveredUpdateBanner();
           await customAlert(`当前通道没有适用于此设备的更新。已安装 v${result.target.currentVersion}。`);
-          log('系统', `检查更新完毕，未找到适用于 ${result.target.platform}/${result.target.arch} 的新构建`);
           return;
         }
         const discovered = result as DiscoveredUpdateInfo;
         pendingDiscoveredUpdate = discovered;
         dismissedUpdateBannerKey = '';
         renderDiscoveredUpdateBanner();
-        log('系统', `发现${discovered.update.sameVersion ? '同版本新构建' : '新版本'} ${discovered.release.tag_name}，匹配安装包 ${discovered.asset.name}`, 'success');
         await openDiscoveredUpdateDialog(discovered);
       } catch (err) {
         if (isUpdateCheckCancelledError(err)) {
@@ -5737,26 +5782,20 @@ function setupEventListeners() {
       if (label) label.textContent = '正在查找完整包…';
       try {
         if (!window.__TAURI__) throw new Error('仅应用内支持识别当前设备安装包');
-        const { target, manifest } = await runCancellableUpdateQuery('正在查询当前版本完整包…', async signal => {
-          const currentTarget = await invoke<UpdateTarget>('get_update_target');
-          if (signal.aborted) throw new UpdateCheckCancelledError();
-          const currentTag = currentTarget.currentVersion.replace(/^v/i, '');
-          const manifestUrl = officialReleaseManifestUrl(currentTag);
-          const loadedManifest = await invoke<OfficialUpdateManifest>('fetch_official_update_manifest', {
-            url: manifestUrl,
-          });
-          if (signal.aborted) throw new UpdateCheckCancelledError();
-          return { target: currentTarget, manifest: loadedManifest };
+        const { target, release, asset, manifest } = await runCancellableUpdateQuery('正在查询当前版本完整包…', async signal => {
+          const target = await invoke<UpdateTarget>('get_update_target');
+          const result = await findReinstallPackage(target, async () => {
+            try {
+              const tags = await invoke<string[]>('fetch_official_release_tags');
+              if (tags.length) return tags;
+            } catch (error) {
+              if (signal.aborted || isUpdateCheckCancelledError(error)) throw new UpdateCheckCancelledError();
+            }
+            const { releases } = await loadGitHubReleases(20, { signal, timeoutMs: 6000 });
+            return releases.filter(release => !release.draft).map(release => release.tag_name);
+          }, url => invoke<OfficialUpdateManifest>('fetch_official_update_manifest', { url }), signal);
+          return { target, ...result };
         });
-        const currentTag = target.currentVersion.replace(/^v/i, '');
-        const release = releaseFromOfficialManifest(manifest, target);
-        if (manifest.version.replace(/^v/i, '') !== currentTag) {
-          throw new Error(`官方更新清单版本 ${manifest.version} 与当前版本 v${currentTag} 不一致`);
-        }
-        const asset = selectUpdateAsset(release.assets, target);
-        if (!asset) {
-          throw new Error(`当前版本未提供 ${target.platform}/${target.arch}/${target.format} 完整包`);
-        }
         const signedManifest = release.assets.find(item => item.name === 'latest.json');
         const installAvailable = target.platform === 'android'
           || (target.platform !== 'ios' && Boolean(signedManifest));
@@ -9476,14 +9515,15 @@ async function updateUserInfo(force = false) {
     userInfoRefreshPending = true;
     return;
   }
+  userInfoLoading = true;
   if (await isAppInBackground()) {
     userInfoRefreshPending = true;
+    userInfoLoading = false;
     return;
   }
   const effectiveForce = userInfoRefreshForce;
   userInfoRefreshForce = false;
   userInfoRefreshPending = false;
-  userInfoLoading = true;
   const requestId = ++userInfoRequestId;
   try {
     const info: UserInfo | null = await invoke('get_user_info', {
@@ -9492,6 +9532,7 @@ async function updateUserInfo(force = false) {
     });
     if (requestId !== userInfoRequestId) return;
     if (info) {
+      if (info.source === 'portal' && discovery.observeAccount(info.account)) clearDiscoveredAccount();
       if (portalUserInfoCache?.account !== info.account) {
         flowCardModeOverride = null;
       }
@@ -9536,6 +9577,8 @@ async function updateUserInfo(force = false) {
     if (userInfoRefreshPending) {
       const pendingForce = userInfoRefreshForce;
       window.setTimeout(() => void updateUserInfo(pendingForce), 0);
+    } else if (requestId === userInfoRequestId) {
+      scheduleCurrentCampusAccountDiscovery();
     }
   }
 }
@@ -9745,6 +9788,8 @@ async function logoutCurrentCampusSession() {
     portalUserInfoCache = null;
     flowCardModeOverride = null;
     userInfoRequestId += 1;
+    discovery.reset();
+    clearDiscoveredAccount();
     infoAccount.textContent = '未登录';
     infoBalance.textContent = '--';
     infoFlow.textContent = '--';

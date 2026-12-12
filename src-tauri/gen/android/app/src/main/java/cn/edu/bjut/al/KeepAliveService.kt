@@ -73,7 +73,9 @@ class KeepAliveService : Service() {
     private val periodicCheckRunnable = object : Runnable {
         override fun run() {
             if (destroyed) return
-            if (!isPaused() && !interfaceIsForeground()) {
+            // The heartbeat can expire during Doze even when the Activity
+            // still owns callbacks. Use the same owner as the Rust timer.
+            if (!isPaused() && AndroidNetworkChanges.backgroundOwnsChecks) {
                 performHeadlessCheck("后台定时检测", false)
             }
             schedulePeriodicCheck()
@@ -450,8 +452,6 @@ class KeepAliveService : Service() {
         try {
             worker.execute {
                 try {
-                    val engineState = if (engineIsAlive()) "Tauri 界面处于后台" else "Tauri 界面心跳缺失"
-                    KeepAliveJournal.append(this, "$engineState，Rust 无界面核心开始执行：$reason", "debug")
                     val config = NetworkHelper.getSecureConfig(this)
                     if (config.isBlank()) throw IllegalStateException("安全存储中没有应用配置")
                     val authStack = JSONObject(config).optString("auth_stack", "auto")
@@ -592,12 +592,17 @@ class KeepAliveService : Service() {
                     result.optJSONObject("accountHealth")?.let {
                         NetworkHelper.setAccountHealth(this, it.toString())
                     }
-                    if (result.optString("status") in setOf("online", "login_success")) {
+                    // Re-reporting every successful timer probe asks Android to
+                    // revalidate a healthy network and can feed our own callback.
+                    if (result.optString("status") == "login_success" &&
+                        !latestNetwork.optBoolean("validated")) {
                         NetworkHelper.reportCampusWifiConnectivityForNetwork(
                             this,
                             JSONObject(networkInfo).optString("networkId")
                         )
                     }
+                    val recovered = result.optString("status") == "online" &&
+                        preferences.getString("last_headless_status", null) != "online"
                     val logs = result.optJSONArray("logs")
                     if (logs != null) {
                         for (index in 0 until logs.length()) {
@@ -605,7 +610,8 @@ class KeepAliveService : Service() {
                             KeepAliveJournal.append(
                                 this,
                                 item.optString("message", "后台检测完成"),
-                                item.optString("type", "info"),
+                                if (recovered && item.optString("module") == "Android后台") "info"
+                                else item.optString("type", "info"),
                                 item.optString("module", "Android后台"),
                                 item.optString("outcome")
                             )

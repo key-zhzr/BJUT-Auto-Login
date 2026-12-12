@@ -164,10 +164,9 @@ export async function loadGitHubReleases(
     : null;
   try {
     const init: RequestInit = {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-      },
+      // Keep the public fallback a simple GET without a CORS preflight.
+      headers: { Accept: 'application/vnd.github+json' },
+      credentials: 'omit',
     };
     if (controller) init.signal = controller.signal;
     const response = await awaitWithCancel(
@@ -186,7 +185,7 @@ export async function loadGitHubReleases(
       return { releases: releases.slice(0, limit), source: 'api' };
     }
   } catch (error) {
-    if (isUpdateCheckCancelledError(error) || options.signal?.aborted) {
+    if (options.signal?.aborted || (!timedOut && isUpdateCheckCancelledError(error))) {
       throw new UpdateCheckCancelledError();
     }
     failure ||= timedOut ? '连接 GitHub 超时' : String(error);
@@ -249,7 +248,7 @@ export function releaseFromOfficialManifest(
   return {
     tag_name: tagName,
     name: `BJUT-Auto-Login ${tagName}`,
-    body: manifest.notes || 'GitHub API 暂不可用，已通过官方签名更新清单完成版本检查。',
+    body: manifest.notes || '完整更新说明请查看本次 GitHub Release。',
     html_url: `${RELEASE_ROOT}/tag/${encodeURIComponent(tagName)}`,
     prerelease,
     draft: false,
@@ -340,8 +339,15 @@ export async function selectOfficialUpdate(
   readManifest: (url: string) => Promise<OfficialUpdateManifest>,
   signal?: AbortSignal,
 ) {
-  const candidates = [...new Set(tags)].slice(0, 10).map(tag => ({ tag, url: officialReleaseManifestUrl(tag) }));
-  const urls = [...candidates, { tag: '', url: officialReleaseManifestUrl() }];
+  const candidates = [...new Set(tags)].slice(0, 10)
+    .filter(tag => includePrereleases || !tag.includes('-'))
+    .filter(tag => compareVersions(target.currentVersion, tag.replace(PREVIEW_BUILD_SUFFIX, '')) !== 1)
+    .map(tag => ({ tag, url: officialReleaseManifestUrl(tag) }));
+  // Latest also covers a stable release pushed off the first page by previews.
+  const urls = [...candidates];
+  if (!candidates.some(({ tag }) => !tag.includes('-'))) {
+    urls.push({ tag: '', url: officialReleaseManifestUrl() });
+  }
   let readAny = false;
   let firstFailure: unknown;
   for (let index = 0; index < urls.length; index += 3) {
@@ -354,8 +360,8 @@ export async function selectOfficialUpdate(
       if (candidate.tag && release.tag_name !== candidate.tag) {
         throw new Error('官方更新清单的版本与发布标签不一致');
       }
-      readAny = true;
       if (!includePrereleases && release.prerelease) return null;
+      readAny = true;
       const asset = selectUpdateAsset(release.assets, target);
       if (!asset) return null;
       const update = await awaitWithCancel(getReleaseUpdate(release, target, readManifest, manifest), signal);
@@ -374,4 +380,72 @@ export async function selectOfficialUpdate(
   throwIfUpdateCheckCancelled(signal);
   if (!readAny && firstFailure !== undefined) throw firstFailure;
   return null;
+}
+
+type ManifestReader = (url: string) => Promise<OfficialUpdateManifest>;
+
+export async function findReinstallPackage(
+  target: UpdateTarget,
+  loadTags: () => Promise<readonly string[]>,
+  readManifest: ManifestReader,
+  signal?: AbortSignal,
+) {
+  const current = normalizeManifestVersion(target.currentVersion);
+  const matchingVersion = (tag: string) => tag === 'v' + current
+    || tag.replace(PREVIEW_BUILD_SUFFIX, '') === 'v' + current;
+  const tried = new Set<string>();
+  let failure: unknown;
+  let foundVersion = false;
+  async function read(tag: string) {
+    throwIfUpdateCheckCancelled(signal);
+    if (tried.has(tag) || !matchingVersion(tag)) return null;
+    tried.add(tag);
+    try {
+      const manifest = await awaitWithCancel(readManifest(officialReleaseManifestUrl(tag)), signal);
+      throwIfUpdateCheckCancelled(signal);
+      const release = releaseFromOfficialManifest(manifest, target);
+      if (release.tag_name !== tag || normalizeManifestVersion(manifest.version) !== current) {
+        throw new Error('清单与已安装版本或发布标签不符');
+      }
+      foundVersion = true;
+      const asset = selectUpdateAsset(release.assets, target);
+      if (asset) return { release, asset, manifest };
+    } catch (error) {
+      if (signal?.aborted || isUpdateCheckCancelledError(error)) throw new UpdateCheckCancelledError();
+      if (!/HTTP 404\b/.test(String(error))) failure ??= error;
+    }
+    return null;
+  }
+
+  // New builds contain their precise GitHub tag. Older builds only know
+  // the App version and build time, which can span several partial releases.
+  if (target.currentReleaseTag) {
+    const exact = await read(target.currentReleaseTag);
+    if (exact) return exact;
+  }
+  let tags: readonly string[] = [];
+  try {
+    tags = await awaitWithCancel(loadTags(), signal);
+  } catch (error) {
+    if (signal?.aborted || isUpdateCheckCancelledError(error)) throw new UpdateCheckCancelledError();
+    failure ??= error;
+  }
+  const eligible = [...new Set(tags)].filter(matchingVersion).slice(0, 20);
+  if (!eligible.length) eligible.push('v' + current);
+  let fallback = null;
+  for (let index = 0; index < eligible.length; index += 3) {
+    const results = await Promise.all(eligible.slice(index, index + 3).map(read));
+    throwIfUpdateCheckCancelled(signal);
+    for (const result of results) {
+      if (!result) continue;
+      if (isBuildTimestamp(target.currentBuildTimestamp)
+        && target.currentBuildTimestamp === result.manifest.build_timestamp) return result;
+      if (!fallback || (fallback.release.prerelease && !result.release.prerelease)) fallback = result;
+    }
+  }
+  if (fallback) return fallback;
+  if (failure) throw failure;
+  throw new Error(foundVersion
+    ? 'v' + current + ' 暂无 ' + target.platform + '/' + target.arch + ' 完整包'
+    : '未找到 v' + current + ' 的公开安装包，请检查更新。');
 }

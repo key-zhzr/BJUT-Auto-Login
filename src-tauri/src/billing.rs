@@ -2912,36 +2912,51 @@ pub(crate) async fn fetch_current_billing_snapshot_via_lgn(
 
 pub(crate) async fn discover_current_campus_account(
     compatibility: VpnCompatibility,
+    route: Option<&PortalRouteContext>,
+    expected_account: Option<&str>,
 ) -> Result<Option<DiscoveredCampusAccount>, BillingError> {
-    let Some(mut session) = open_current_billing_dashboard_via_lgn(compatibility, None).await?
+    let Some(mut session) = open_current_billing_dashboard_via_lgn(compatibility, route).await?
     else {
         return Ok(None);
     };
 
-    for attempt in 0..2 {
-        let account = parse_discovered_account(&session.dashboard_html)?;
-        if account.pass.is_some() || !account.password_is_temporary || attempt == 1 {
-            return Ok(Some(account));
-        }
-        session.dashboard_url.query_pairs_mut().append_pair(
-            "account_refresh",
-            &SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-                .to_string(),
-        );
-        let refreshed = account_discovery_get_follow(
-            &session.client,
-            session.dashboard_url.clone(),
-            &mut session.cookies,
-            None,
-        )
-        .await?;
-        session.dashboard_url = refreshed.0;
-        session.dashboard_html = refreshed.1;
+    let first = checked_dashboard_account(&session.dashboard_html, expected_account)?;
+    if first.pass.is_some() {
+        return Ok(Some(first));
     }
-    Ok(None)
+    // At most one refresh, using the original dashboard's client and cookies.
+    // Never combine the first user's name with a different session's password.
+    session.dashboard_url.query_pairs_mut().append_pair(
+        "account_refresh",
+        &SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+            .to_string(),
+    );
+    let refreshed = account_discovery_get_follow(
+        &session.client,
+        session.dashboard_url,
+        &mut session.cookies,
+        None,
+    )
+    .await;
+    let Ok((url, html)) = refreshed else {
+        return Ok(Some(first));
+    };
+    if url.host_str() != Some(BILLING_HOST) || !is_billing_dashboard_path(url.path()) {
+        return Err(BillingError::Protocol("账号复核时计费会话已失效".into()));
+    }
+    checked_dashboard_account(&html, Some(&first.user)).map(Some)
+}
+
+fn checked_dashboard_account(
+    html: &str,
+    expected_account: Option<&str>,
+) -> Result<DiscoveredCampusAccount, BillingError> {
+    let account = parse_discovered_account(html)?;
+    validate_current_account(&account.user, expected_account)?;
+    Ok(account)
 }
 
 async fn get_follow(
@@ -4698,6 +4713,12 @@ mod tests {
         let temporary = parse_discovered_account(temporary).unwrap();
         assert!(temporary.pass.is_none());
         assert!(temporary.password_is_temporary);
+        assert!(checked_dashboard_account(html, Some(&temporary.user)).is_ok());
+        let changed = html.replace("25000000", "25000001");
+        assert!(matches!(
+            checked_dashboard_account(&changed, Some(&temporary.user)),
+            Err(BillingError::ActionRejected(_))
+        ));
     }
 
     #[test]

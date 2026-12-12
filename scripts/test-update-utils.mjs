@@ -23,6 +23,7 @@ console.log('Router counters and deduplicated billing regression cases passed');
 
 const { compareVersions } = await import('../src/update-utils.ts');
 const {
+  findReinstallPackage,
   getReleaseUpdate,
   loadGitHubReleases,
   officialReleaseManifestUrl,
@@ -222,6 +223,71 @@ assert.equal((await selectOfficialUpdate([previewTag], previewMac, true, readCan
 assert.equal(await getReleaseUpdate(previewRelease, { ...installed, currentBuildTimestamp: androidPreview.build_timestamp }, readCandidate), null);
 assert.throws(() => releaseFromOfficialManifest({ ...androidPreview, release_tag: 'v0.1.8-pre.41.1' }, installed));
 console.log('Partial pre-release and stable fallback regression cases passed');
+
+const installedPreview = { ...installed, currentBuildTimestamp: androidPreview.build_timestamp };
+const missingPreview = 'v0.1.6-pre.42.1';
+const webManifests = async url => {
+  if (url === officialReleaseManifestUrl(missingPreview)) throw new Error('GitHub 更新清单 HTTP 404');
+  if (url === officialReleaseManifestUrl(previewTag)) return androidPreview;
+  throw new Error('Unexpected release ' + url);
+};
+const publicTags = async () => [missingPreview, previewTag, 'v0.1.5'];
+const restored = await findReinstallPackage(installedPreview, publicTags, webManifests);
+assert.equal(restored.release.tag_name, previewTag);
+assert.equal(restored.asset.browser_download_url, latestAndroid.browser_download_url);
+const pinned = await findReinstallPackage(
+  { ...installedPreview, currentReleaseTag: previewTag },
+  async () => { throw new Error('tag lookup should be unnecessary'); },
+  webManifests,
+);
+assert.equal(pinned.asset.name, latestAndroid.name);
+assert.equal((await findReinstallPackage(
+  { ...installedPreview, currentReleaseTag: missingPreview }, publicTags, webManifests,
+)).release.tag_name, previewTag);
+await assert.rejects(findReinstallPackage(previewMac, async () => [previewTag], webManifests), /完整包/);
+await assert.rejects(findReinstallPackage(installed, async () => [previewTag], async () => stable), /不符/);
+const cancelled = new AbortController();
+cancelled.abort();
+await assert.rejects(findReinstallPackage(installed, publicTags, webManifests, cancelled.signal), /已取消/);
+const stableOnlyReads = [];
+await selectOfficialUpdate([previewTag, stableTag], previewMac, false, async url => {
+  stableOnlyReads.push(url);
+  return stable;
+});
+assert.deepEqual(stableOnlyReads, [officialReleaseManifestUrl(stableTag)]);
+console.log('Release-page matching, reinstall, cancellation and 404 fallback passed');
+
+const { AccountDiscovery } = await import('../src/account-discovery.ts');
+const discovery = new AccountDiscovery();
+const physical = { state: 'Online', interfaceName: 'wlan0', ip: '10.0.1.2', ssid: 'campus', bssid: 'ap1' };
+assert.ok(discovery.observeNetwork(physical));
+assert.ok(discovery.observeAccount('student1'));
+assert.ok(discovery.begin(0));
+discovery.complete('student1');
+for (let minute = 1; minute <= 180; minute++) {
+  assert.ok(!discovery.observeNetwork({ ...physical, ssid: '', bssid: '', timestamp: String(minute) }));
+  assert.ok(!discovery.observeAccount('student1@campus'));
+  assert.ok(!discovery.begin(minute * 60000));
+}
+assert.ok(discovery.observeAccount('student2'));
+assert.ok(discovery.begin(0));
+assert.ok(!discovery.begin(59999));
+assert.ok(discovery.begin(60000));
+assert.ok(!discovery.begin(120000));
+assert.ok(discovery.observeNetwork({ ...physical, bssid: 'ap2' }));
+assert.ok(discovery.begin(0));
+assert.ok(!discovery.observeNetwork({ state: 'Checking' }));
+assert.ok(discovery.observeNetwork({ ...physical, interfaceName: 'eth0' }));
+assert.ok(discovery.observeNetwork({ ...physical, physicalNetworkHandle: '42' }));
+assert.ok(discovery.observeNetwork({ ...physical, physicalNetworkHandle: '43' }));
+assert.ok(discovery.begin(0));
+discovery.complete();
+assert.ok(!discovery.begin(3600000), 'a rejected dashboard must not open another session');
+assert.ok(discovery.observeNetwork({ ...physical, ip: '', ipv6: ['2001:db8::1', '2001:db8::2'] }));
+assert.ok(!discovery.observeNetwork({ ...physical, ip: '', ipv6: ['2001:db8::2', '2001:db8::1'] }));
+assert.ok(discovery.observeNetwork({ ...physical, adapterId: 'adapter-one' }));
+assert.ok(discovery.observeNetwork({ ...physical, adapterId: 'adapter-two' }));
+console.log('Dashboard discovery survives routine refreshes, re-arms on real changes and bounds failed retries');
 
 const paymentUrl = 'weixin://wap/pay?prepayid%3Dwx1234567890&package=123&noncestr=abc123&timestamp=1784697242&sign=BgAAyf6IiX7aEIMn';
 assert.equal(isTrustedWechatLaunchUrl(paymentUrl), true);

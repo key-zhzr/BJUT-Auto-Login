@@ -27,6 +27,27 @@ class NetworkChangeDebounceTest {
     }
 
     @Test
+    fun returningFromDozeOnlySignalsAChangeStillPresentOnResume() {
+        val debounce = NetworkChangeDebounce()
+        debounce.seed(snapshot(1))
+        repeat(100) {
+            debounce.pauseForeground()
+            debounce.resumeForeground()
+            assertFalse(debounce.hasChanged(snapshot(1)))
+        }
+        debounce.pauseForeground()
+        assertTrue(debounce.commit(snapshot(2)))
+        assertTrue(debounce.commit(snapshot(1)))
+        debounce.resumeForeground()
+        assertFalse(debounce.hasChanged(snapshot(1)))
+        debounce.pauseForeground()
+        assertTrue(debounce.commit(snapshot(2)))
+        debounce.resumeForeground()
+        assertTrue(debounce.commit(snapshot(2)))
+        assertFalse(debounce.commit(snapshot(2)))
+    }
+
+    @Test
     fun ipv6OnlyIsReadyAndMissingAddressesHaveABoundedWait() {
         val debounce = NetworkChangeDebounce()
         debounce.seed(snapshot(1))

@@ -152,6 +152,12 @@ class NetworkHelper {
         }
 
         @JvmStatic
+        fun backgroundMonitorActive(context: Context): Boolean =
+            AndroidNetworkChanges.backgroundOwnsChecks &&
+                context.getSharedPreferences("service_state", Context.MODE_PRIVATE)
+                    .getBoolean("auto_login_enabled", false)
+
+        @JvmStatic
         fun isNetworkPowerSaving(context: Context): Boolean {
             val power = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
             return power.isPowerSaveMode || !power.isInteractive

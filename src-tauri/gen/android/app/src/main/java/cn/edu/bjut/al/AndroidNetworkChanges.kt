@@ -27,11 +27,23 @@ internal data class ObservedNetwork(val default: ObservedLink?, val physical: Ob
 
 internal class NetworkChangeDebounce {
     private var last: ObservedNetwork? = null
+    private var foregroundLink: ObservedNetwork? = null
     private var burstStarted: Long? = null
     val pending: Boolean get() = burstStarted != null
 
     fun seed(snapshot: ObservedNetwork?) {
         if (last == null) last = snapshot
+    }
+
+    fun pauseForeground() {
+        foregroundLink = last
+    }
+
+    // While paused, the service can consume changes without updating the UI.
+    // Reconcile once against the last link actually seen by the Activity.
+    fun resumeForeground() {
+        foregroundLink?.let { last = it }
+        foregroundLink = null
     }
 
     fun hasChanged(snapshot: ObservedNetwork?): Boolean = snapshot != null && snapshot != last
@@ -63,8 +75,13 @@ internal class NetworkChangeDebounce {
 internal object AndroidNetworkChanges {
     private val handler = Handler(Looper.getMainLooper())
     private val debounce = NetworkChangeDebounce()
-    private var foreground: (() -> Unit)? = null
-    private var background: (() -> Unit)? = null
+    @Volatile private var foreground: (() -> Unit)? = null
+    @Volatile private var background: (() -> Unit)? = null
+
+    // Read by the Rust scheduler as well as by main-looper callbacks.
+    val backgroundOwnsChecks: Boolean
+        get() = background != null && foreground == null
+
     private var context: Context? = null
     private var manager: ConnectivityManager? = null
     private val callbacks = mutableListOf<ConnectivityManager.NetworkCallback>()
@@ -90,8 +107,11 @@ internal object AndroidNetworkChanges {
     }
 
     fun observeForeground(owner: Context, listener: (() -> Unit)?) {
+        if (listener == null && foreground != null) debounce.pauseForeground()
+        if (listener != null && foreground == null) debounce.resumeForeground()
         foreground = listener
         reconcile(owner)
+        if (listener != null) pollForChanges()
     }
 
     fun observeBackground(owner: Context, listener: (() -> Unit)?) {

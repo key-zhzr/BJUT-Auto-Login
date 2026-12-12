@@ -14,7 +14,7 @@ export function setupQuickActions(navigate: (page: string) => void) {
             return;
         navigate(action === 'accounts' ? 'accounts' : action === 'billing' ? 'billing-center' : 'dashboard');
         if (action === 'check')
-            await invoke('notify_network_change', { source: '系统快捷入口' });
+            await invoke('trigger_manual_check');
         if (action === 'login' && !confirming) {
             confirming = true;
             const { form, close } = presentationDialog('shortcut-login-dialog', '登录校园网');

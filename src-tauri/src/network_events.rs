@@ -93,12 +93,6 @@ pub(crate) fn from_log(
                 "登录未确认成功；请查看日志中的网关结果与阶段耗时"
             },
         ))
-    } else if module == "网络" && message.contains("网络检测完毕: 互联网已连通") {
-        Some(("state", "已确认联网，保持后台检测"))
-    } else if module == "网络" && message.contains("检测到校园网登录页面") {
-        Some(("state", "发现校园认证页面，当前需要核对认证"))
-    } else if message.contains("自动登录未开启，忽略重连") {
-        Some(("decision", "自动登录已关闭，因此未提交认证"))
     } else if module == "网络" && message.starts_with("登录成功:") {
         Some(("state", "认证网关已接受自动登录，正在核对联网状态"))
     } else if message.contains("尝试使用账号") {

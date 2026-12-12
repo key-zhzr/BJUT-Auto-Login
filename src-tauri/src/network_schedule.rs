@@ -1,3 +1,69 @@
+use crate::connectivity::Snapshot;
+
+pub(crate) fn probe_summary(network: &serde_json::Value, result: &Snapshot) -> String {
+    let transport = match network["transport"].as_str() {
+        Some("wifi") => "Wi-Fi",
+        Some("ethernet") => "有线",
+        Some("cellular") => "移动数据",
+        Some("vpn") => "VPN",
+        _ => "无可用网卡",
+    };
+    let mut fields = vec![transport.to_string()];
+    if let Some(name) = network["interfaceName"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+    {
+        fields.push(name.to_string());
+    }
+    if let Some(report) = result.preferred_health() {
+        let family = |value: &crate::dual_stack::FamilyConnectivity| match value.status.as_str() {
+            "reachable" => format!("{}ms", value.duration_ms),
+            "checking" => "检测中".to_string(),
+            "unknown" | "unavailable" => "未知".to_string(),
+            "not_configured" => "无地址".to_string(),
+            "timeout" => "超时".to_string(),
+            "dns_error" => "DNS失败".to_string(),
+            "tls_error" => "TLS失败".to_string(),
+            "connection_error" => "连接失败".to_string(),
+            "response_error" => "响应异常".to_string(),
+            _ => "未通".to_string(),
+        };
+        let route = if report.scope == "physical" {
+            "直连"
+        } else {
+            "系统"
+        };
+        fields.push(format!(
+            "{route} v4={} v6={}",
+            family(&report.ipv4),
+            family(&report.ipv6)
+        ));
+    } else if let Some(probe) = result.internet.iter().find(|item| item.success) {
+        fields.push(format!("系统 {} 可达", probe.label));
+    }
+    if result.require_physical && result.online() != result.access_online() {
+        fields.push(
+            if result.online() {
+                "系统在线"
+            } else {
+                "系统未通"
+            }
+            .into(),
+        );
+    }
+    if result.require_session {
+        fields.push(
+            match result.session_online {
+                Some(true) => "会话在线",
+                Some(false) => "会话离线",
+                None => "会话未知",
+            }
+            .into(),
+        );
+    }
+    fields.join(" ")
+}
+
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SchedulePlan {
@@ -156,6 +222,28 @@ fn read_power_saving() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn summary_reports_direct_and_default_route_without_addresses() {
+        let mut direct = crate::dual_stack::unavailable("detail containing private fields");
+        direct.scope = "physical".into();
+        direct.ipv4.status = "timeout".into();
+        direct.ipv6.status = "dns_error".into();
+        let mut system = crate::dual_stack::unavailable("system");
+        system.ipv4.status = "reachable".into();
+        let snapshot = Snapshot {
+            require_physical: true,
+            physical: Some(direct),
+            health: Some(system),
+            require_session: true,
+            session_online: Some(false),
+            ..Snapshot::default()
+        };
+        let link = serde_json::json!({"interfaceName":"wlan0","transport":"wifi","ip":"10.0.0.2","ssid":"private"});
+        assert_eq!(
+            probe_summary(&link, &snapshot),
+            "Wi-Fi wlan0 直连 v4=超时 v6=DNS失败 系统在线 会话离线"
+        );
+    }
     #[test]
     fn existing_configurations_enable_adaptive_checks_without_pinning_an_adapter() {
         let config: crate::config_model::AppConfig = serde_json::from_str("{}").unwrap();

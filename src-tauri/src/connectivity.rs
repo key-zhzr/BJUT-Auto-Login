@@ -67,6 +67,7 @@ pub(crate) fn requires_physical_probe(network: &serde_json::Value) -> bool {
 
 pub(crate) fn same_network(left: &serde_json::Value, right: &serde_json::Value) -> bool {
     [
+        "adapterId",
         "interfaceName",
         "ip",
         "authStack",
@@ -246,6 +247,8 @@ pub(crate) fn observe(
     let key = serde_json::json!([
         generation,
         rules.revision,
+        network["adapterId"],
+        network["adapterRoutes"],
         network["interfaceName"],
         network["ip"],
         crate::network_campus_ipv6(network),
